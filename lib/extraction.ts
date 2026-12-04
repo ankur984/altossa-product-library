@@ -2,7 +2,7 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import { withGroqRetry } from "@/lib/groq/client";
 import { splitDesignerCredit } from "@/lib/designerCredit";
-import { isListingPage, ListingPageError } from "@/lib/listingPage";
+import { isListingCopy, isListingPage, ListingPageError } from "@/lib/listingPage";
 import { productLinksIn } from "@/lib/listingProducts";
 import { isProductPageUrl } from "@/lib/bulk/discoverLinks";
 import { config } from "@/lib/config";
@@ -410,6 +410,8 @@ export async function extractProductFromUrl(
   if (!signals) {
     const [extracted] = await tavilyExtract([url]).catch(() => []);
     if (extracted) {
+      // The copy has no usable product links, so the page can only be refused.
+      if (isListingCopy(extracted.raw_content ?? "")) throw new ListingPageError([]);
       fallbackText = extracted.raw_content?.slice(0, 6000) ?? null;
       fallbackImages = extracted.images ?? [];
     }

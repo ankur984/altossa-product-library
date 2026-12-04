@@ -18,3 +18,10 @@ export function isListingPage(page: { jsonLd: unknown[]; galleryImages: unknown[
   // Some sites mark product pages "CollectionPage" too, but those have a photo gallery.
   return data.includes('"CollectionPage"') && page.galleryImages.length === 0;
 }
+
+/** The same judgement for a plain text copy of a page: many titled items, each with a price. */
+export function isListingCopy(text: string): boolean {
+  const titles = text.match(/^[\s*-]*#{2,3} (?!#)(?!By )\S/gm)?.length ?? 0;
+  const prices = text.match(/[€$£]\s?\d/g)?.length ?? 0;
+  return titles >= 8 && prices >= 8;
+}
