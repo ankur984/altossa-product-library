@@ -26,13 +26,14 @@ export function readProposal(token: string): ProposalPayload | null {
 }
 
 /** Reads a product page and checks for duplicates. Writes nothing to the catalogue. */
-export async function proposeProduct(projectId: string, url: string): Promise<ProposalResult> {
+export async function proposeProduct(projectId: string, url: string, brandName?: string | null): Promise<ProposalResult> {
   try {
     await assertPublicUrl(url);
     if (new URL(url).pathname.replace(/\/+$/, "") === "") {
       return { ok: false, message: `${url} is a home page, not a product page. Paste a direct product link.` };
     }
-    const data = await extractProductFromUrl(url);
+    const extracted = await extractProductFromUrl(url);
+    const data = brandName ? { ...extracted, brandName } : extracted;
     if (!data.name.trim()) return { ok: false, message: `No specific product found on ${url}.` };
 
     let brandId: string | null = null;

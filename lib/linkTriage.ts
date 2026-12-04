@@ -7,6 +7,7 @@ import { withGroqRetry } from "@/lib/groq/client";
 import { fetchPageSignals, type PageSignals } from "@/lib/pageSignals";
 import { classifyFromPath, classifyFromSignals, type ContentKind } from "@/lib/bulk/classify";
 import { isProductListingPage } from "@/lib/bulk/discoverLinks";
+import { productLinksIn } from "@/lib/listingProducts";
 import { assertPublicUrl } from "@/lib/netGuard";
 import { createToken, readToken } from "@/lib/approvalToken";
 import { DESTINATION_LABEL, destinationsFor, lostItsPath, PAGE_LABEL, type PageType } from "@/lib/linkKinds";
@@ -64,6 +65,8 @@ Rules:
 - If the listed items are credited to different people or studios (for example "... by <name>"), it is object_gallery, not product_listing.
 - A guide, museum, foundation, cultural movement, award or association is never a brand_site, even on its home page: use object_gallery, maker_directory or inspiration.
 - brand_site and product_listing require that one company makes or sells the products shown.
+
+For brand_site and product_listing, name is the brand or shop name (not the page title).
 
 Never invent details. URL: ${url}
 Title: ${signals.title ?? ""}
@@ -141,6 +144,11 @@ export async function triageLink(projectId: string, requested: string): Promise<
       : null;
   // Brand-wide import writes many records without review, so the public demo does not offer it.
   const destinations = destinationsFor(pageType, process.env.DEMO_MODE !== "true" && Boolean(signals) && !redirectedHome);
+  // Products linked from the page can be reviewed one by one, wherever the page itself is saved.
+  const found = signals && !redirectedHome && pageType !== "maker_directory" ? productLinksIn(signals).length : 0;
+  const options: LinkChoice["options"] = destinations.map((id) => ({ id, label: DESTINATION_LABEL[id], recommended: false }));
+  if (found > 0) options.unshift({ id: "products", label: `Review its products (${found}${found >= 40 ? "+" : ""})`, recommended: false });
+  if (options[0]) options[0].recommended = true;
 
   return {
     kind: "choice",
@@ -153,7 +161,7 @@ export async function triageLink(projectId: string, requested: string): Promise<
       pageLabel: redirectedHome || !signals ? "a page I could not read" : PAGE_LABEL[pageType],
       imageUrl: signals?.ogImages[0] ?? null,
       note,
-      options: destinations.map((id, index) => ({ id, label: DESTINATION_LABEL[id], recommended: index === 0 })),
+      options,
     },
   };
 }

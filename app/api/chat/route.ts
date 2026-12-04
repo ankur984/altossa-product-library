@@ -25,6 +25,9 @@ import { extractAllUrls } from "@/lib/bulk/urlExtract";
 import { processBulkUrls } from "@/lib/bulk/pipeline";
 import { reconcileBulkSummary } from "@/lib/bulk/reconcile";
 import { describeResult, getFailedUrls, importReport, uiStatus } from "@/lib/bulk/report";
+import { findListingProducts } from "@/lib/listingProducts";
+import { LISTING_BATCH, parseListingCommand, type ListingRequest } from "@/lib/listingRequest";
+import { createToken } from "@/lib/approvalToken";
 import { isImportable, triageLink } from "@/lib/linkTriage";
 import { proposeProduct } from "@/lib/proposals";
 import { classifyUrl } from "@/lib/linkRouter";
@@ -72,6 +75,9 @@ export async function POST(req: NextRequest) {
   }
 
   await saveMessage(conversation.id as string, "user", message);
+
+  const listing = parseListingCommand(message);
+  if (listing) return handleListing({ projectId, conversation, listing, encoder: new TextEncoder() });
 
   // Two or more URLs in one message go through the dedicated bulk pipeline
   // instead of the LLM's tool-calling loop - reliable (every URL gets
@@ -193,7 +199,10 @@ export async function POST(req: NextRequest) {
 
       const productIds = ctx.shownProducts.map((p) => p.id);
       const inspirationIds = ctx.shownInspirations.map((i) => i.id);
-      await saveMessage(conversation.id as string, "assistant", fullText, productIds, inspirationIds);
+      const messageId = await saveMessage(conversation.id as string, "assistant", fullText, productIds, inspirationIds, {
+        proposals: ctx.proposals,
+        linkChoices: ctx.linkChoices,
+      });
       if (productIds.length > 0) {
         await updateLastShownProducts(conversation.id as string, productIds);
       }
@@ -206,6 +215,7 @@ export async function POST(req: NextRequest) {
         inspirations: ctx.shownInspirations.slice(0, 8),
         proposals: ctx.proposals,
         linkChoices: ctx.linkChoices,
+        messageId,
       });
       controller.close();
     },
@@ -217,6 +227,71 @@ export async function POST(req: NextRequest) {
       "Cache-Control": "no-cache, no-transform",
       Connection: "keep-alive",
     },
+  });
+}
+
+/** Reads the next few products linked from a listing and shows a review card for each. */
+async function handleListing({
+  projectId,
+  conversation,
+  listing,
+  encoder,
+}: {
+  projectId: string;
+  conversation: NonNullable<Awaited<ReturnType<typeof getOrCreateConversation>>>;
+  listing: ListingRequest;
+  encoder: TextEncoder;
+}): Promise<Response> {
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (event: string, data: unknown) => {
+        controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+      };
+      send("meta", { conversationId: conversation.id });
+      const proposals: ProductProposal[] = [];
+      const linkChoices: LinkChoice[] = [];
+      let reply: string;
+      try {
+        const links = await findListingProducts(listing.url);
+        const batch = links.slice(listing.from - 1, listing.from - 1 + LISTING_BATCH);
+        const results = await Promise.all(batch.map((url) => proposeProduct(projectId, url, listing.brand)));
+        for (const result of results) if (result.ok) proposals.push(result.proposal);
+        const failed = results.length - proposals.length;
+        const next = listing.from + batch.length;
+        if (!links.length) {
+          reply = "I found no product links in that page. It may load them with JavaScript. Paste a product link directly.";
+        } else if (!batch.length) {
+          reply = `That page has ${links.length} product links; there are no more to show.`;
+        } else {
+          reply = `Found ${links.length} product links. Here are ${listing.from}-${next - 1}. Nothing is saved yet - approve the ones you want.`;
+          if (failed) reply += ` ${failed} could not be read.`;
+        }
+        if (next <= links.length) {
+          linkChoices.push({
+            token: createToken({ type: "more", projectId, url: listing.url, next }, process.env.APPROVAL_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || ""),
+            url: listing.url,
+            name: listing.brand ?? "More products",
+            summary: `${links.length - next + 1} more on this page.`,
+            pageLabel: "a listing with more products",
+            imageUrl: null,
+            note: null,
+            options: [{ id: "products", label: `Show next ${Math.min(LISTING_BATCH, links.length - next + 1)}`, recommended: true }],
+            from: next,
+            brand: listing.brand,
+          });
+        }
+      } catch (err) {
+        console.error("listing failed", err);
+        reply = `Couldn't read ${listing.url}. Nothing was saved.`;
+      }
+      send("delta", { text: reply });
+      const messageId = await saveMessage(conversation.id as string, "assistant", reply, [], [], { proposals, linkChoices });
+      send("done", { conversationId: conversation.id, reply, products: [], inspirations: [], proposals, linkChoices, messageId });
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive" },
   });
 }
 
@@ -275,8 +350,8 @@ async function handleLinkReview({
       }
       const reply = notes.join("\n");
       send("delta", { text: reply });
-      await saveMessage(conversation.id as string, "assistant", reply, [], inspirations.map((i) => i.id));
-      send("done", { conversationId: conversation.id, reply, products: [], inspirations, proposals, linkChoices });
+      const messageId = await saveMessage(conversation.id as string, "assistant", reply, [], inspirations.map((i) => i.id), { proposals, linkChoices });
+      send("done", { conversationId: conversation.id, reply, products: [], inspirations, proposals, linkChoices, messageId });
       controller.close();
     },
   });

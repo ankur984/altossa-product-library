@@ -5,6 +5,7 @@ const LOCKED_CHANGE = [/^\/api\/(projects|brands|products|inspirations)\/[^/]+$/
 const LOCKED_POST = [
   /^\/api\/batch-intake(\/(?!worker$).*)?$/,
   /^\/api\/brand-catalogue(\/.*)?$/,
+  /^\/api\/products\/category$/,
   /^\/api\/library\/(import|from-project)$/,
   /^\/api\/products\/(recover-images|audit-images)$/,
   /^\/api\/products\/[^/]+\/recover-image$/,

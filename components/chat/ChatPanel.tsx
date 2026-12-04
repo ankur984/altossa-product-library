@@ -14,8 +14,14 @@ const MAX_TEXTAREA_HEIGHT = 96;
 const NEAR_BOTTOM_PX = 120;
 
 export function ChatPanel({ onCollapse }: { onCollapse: () => void }) {
-  const { messages, activeConversationId, sending, sendMessage, stopGeneration, openProduct, newChat } = useChat();
+  const { messages, activeConversationId, sending, sendMessage, stopGeneration, openProduct, newChat, draft } = useChat();
   const [input, setInput] = useState("");
+  // "Edit" on an earlier message puts its text back in the composer.
+  const [seenDraft, setSeenDraft] = useState(draft?.nonce ?? 0);
+  if (draft && draft.nonce !== seenDraft) {
+    setSeenDraft(draft.nonce);
+    setInput(draft.text);
+  }
   const [analyzing, setAnalyzing] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -79,10 +85,19 @@ export function ChatPanel({ onCollapse }: { onCollapse: () => void }) {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = "auto";
+    if (!input) {
+      el.style.height = `${MIN_TEXTAREA_HEIGHT}px`;
+      el.style.overflowY = "hidden";
+      return;
+    }
     const next = Math.min(Math.max(el.scrollHeight, MIN_TEXTAREA_HEIGHT), MAX_TEXTAREA_HEIGHT);
     el.style.height = `${next}px`;
     el.style.overflowY = el.scrollHeight > MAX_TEXTAREA_HEIGHT ? "auto" : "hidden";
   }, [input]);
+
+  useEffect(() => {
+    if (draft) textareaRef.current?.focus();
+  }, [draft]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -169,16 +184,15 @@ export function ChatPanel({ onCollapse }: { onCollapse: () => void }) {
         ))}
       </div>
 
-      {showJumpToLatest && (
-        <button
-          onClick={jumpToLatest}
-          className="absolute bottom-[4.5rem] left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-md border border-border bg-surface-raised px-3 py-1.5 text-xs text-muted transition-colors hover:border-accent/50 hover:text-foreground"
-        >
-          ↓ Jump to latest
-        </button>
-      )}
-
-      <form onSubmit={submit} className="flex-shrink-0 border-t border-border p-3">
+      <form onSubmit={submit} className="relative flex-shrink-0 border-t border-border p-3">
+        {showJumpToLatest && (
+          <button
+            onClick={jumpToLatest}
+            className="absolute bottom-full mb-2 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-md border border-border bg-surface-raised px-3 py-1.5 text-xs text-muted transition-colors hover:border-accent/50 hover:text-foreground"
+          >
+            ↓ Jump to latest
+          </button>
+        )}
         <div className="flex items-center gap-2 rounded-lg border border-border bg-surface p-2">
           <input
             ref={fileRef}

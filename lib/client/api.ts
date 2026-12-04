@@ -151,6 +151,7 @@ export interface ChatStreamDone {
   inspirations: Inspiration[];
   proposals?: ProductProposal[];
   linkChoices?: LinkChoice[];
+  messageId?: string | null;
   failedUrls?: string[];
 }
 
@@ -191,6 +192,7 @@ export async function streamChatMessage(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let finished = false;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -208,11 +210,15 @@ export async function streamChatMessage(
       const data = JSON.parse(dataMatch[1]);
       if (event === "meta") handlers.onMeta?.(data.conversationId);
       else if (event === "delta") handlers.onDelta?.(data.text);
-      else if (event === "done") handlers.onDone?.(data as ChatStreamDone);
+      else if (event === "done") {
+        finished = true;
+        handlers.onDone?.(data as ChatStreamDone);
+      }
       else if (event === "bulk_start") handlers.onBulkStart?.(data.total);
       else if (event === "bulk_progress") handlers.onBulkProgress?.(data as BulkProgressLine);
     }
   }
+  if (!finished) throw new Error("The reply was cut off before it finished.");
 }
 
 export function fetchProductsByIds(projectId: string, ids: string[]) {
@@ -311,4 +317,20 @@ export function deleteConversation(projectId: string, id: string) {
   return fetch(`/api/conversations/${id}?projectId=${projectId}`, { method: "DELETE" }).then((r) =>
     json<{ ok: true }>(r)
   );
+}
+
+export function changeProductCategory(projectId: string, productIds: string[], categorySlug: string) {
+  return fetch("/api/products/category", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ projectId, productIds, categorySlug }),
+  }).then((r) => json<{ updated: number; skipped: number }>(r));
+}
+
+export function updateBrand(projectId: string, id: string, payload: Record<string, unknown>) {
+  return fetch(`/api/brands/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...payload, projectId }),
+  }).then((r) => json<{ ok?: true }>(r));
 }

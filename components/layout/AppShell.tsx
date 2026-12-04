@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatProvider, useChat } from "@/components/chat/ChatContext";
 import { ChatPanel } from "@/components/chat/ChatPanel";
 import { ProductDetailModal } from "@/components/catalog/ProductDetailModal";
+import { ProductCategoryControl } from "@/components/catalog/ProductCategoryControl";
 import { useProject } from "@/components/project/ProjectContext";
 import { ImportFromProjectDialog } from "@/components/project/ImportFromProjectDialog";
 import { CatalogCacheProvider } from "@/components/project/CatalogCacheContext";
@@ -199,6 +200,12 @@ function Shell({ children }: { children: React.ReactNode }) {
             {selectionMessage && <span className="ml-2 text-muted">{selectionMessage}</span>}
           </span>
           <div className="flex flex-wrap items-center gap-2">
+            {selectedItems.some((item) => item.type === "product") && (
+              <ProductCategoryControl
+                productIds={selectedItems.filter((item) => item.type === "product").map((item) => item.id)}
+                placeholder="Change category of selected"
+              />
+            )}
             <button
               type="button"
               onClick={() => void addSelectedToPresentation()}

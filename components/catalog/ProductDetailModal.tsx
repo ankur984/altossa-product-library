@@ -6,6 +6,7 @@ import { deleteProduct, updateProduct } from "@/lib/client/api";
 import { useChat } from "@/components/chat/ChatContext";
 import { useProject } from "@/components/project/ProjectContext";
 import { SmartImage } from "@/components/common/SmartImage";
+import { ProductCategoryControl } from "@/components/catalog/ProductCategoryControl";
 import { getProductImageUrl } from "@/lib/productImages";
 
 const missingFallback = (
@@ -153,10 +154,16 @@ export function ProductDetailModal({ product, onClose }: { product: Product; onC
               )}
 
               <dl className="grid grid-cols-2 gap-3 text-sm">
-                {product.category?.name && (
+                {(product.category?.name || product.is_owner !== false) && (
                   <div>
                     <dt className="text-xs text-muted">Category</dt>
-                    <dd className="text-foreground">{product.category.name}</dd>
+                    <dd className="text-foreground">
+                      {product.is_owner !== false ? (
+                        <ProductCategoryControl key={product.id} productIds={[product.id]} current={product.category?.slug ?? ""} />
+                      ) : (
+                        product.category?.name
+                      )}
+                    </dd>
                   </div>
                 )}
                 {product.materials && (

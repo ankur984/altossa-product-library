@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { ingestProductUrl } from "@/lib/ingest";
 import { readProposal } from "@/lib/proposals";
 import { logActivity } from "@/lib/products";
+import { recordDecision } from "@/lib/chat/cards";
 
 export const maxDuration = 120;
 
@@ -24,6 +25,7 @@ export async function POST(req: NextRequest) {
     const { projectId, url, data } = proposal;
     if (decision === "reject") {
       await logActivity("proposal_rejected", "product", undefined, { project_id: projectId, source_url: url });
+      await recordDecision(projectId, body.messageId, body.token, "Rejected. Nothing was saved.");
       return NextResponse.json({ status: "rejected", product: null, message: "Rejected. Nothing was saved." });
     }
     const edits = { name: text(body.name) ?? data.name, brandName: text(body.brandName) ?? data.brandName };
@@ -34,6 +36,7 @@ export async function POST(req: NextRequest) {
       outcome: result.status,
       edited: edits.name !== data.name || edits.brandName !== data.brandName,
     });
+    if (result.status !== "failed") await recordDecision(projectId, body.messageId, body.token, result.message);
     return NextResponse.json(result);
   } catch (error) {
     console.error("approval failed", error);

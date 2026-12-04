@@ -107,7 +107,10 @@ export interface LinkChoice {
   pageLabel: string;
   imageUrl: string | null;
   note: string | null;
-  options: { id: "catalogue" | "brands" | "manufacturers" | "inspiration"; label: string; recommended: boolean }[];
+  options: { id: "products" | "catalogue" | "brands" | "manufacturers" | "inspiration"; label: string; recommended: boolean }[];
+  /** For a "show the next products" card. */
+  from?: number;
+  brand?: string | null;
 }
 
 export interface Inspiration {
@@ -142,6 +145,7 @@ export interface Conversation {
 }
 
 export interface ChatMessage {
+  tool_calls?: { proposals?: ProductProposal[]; linkChoices?: LinkChoice[]; decisions?: Record<string, string> } | null;
   id: string;
   conversation_id: string;
   role: "user" | "assistant" | "system" | "tool";

@@ -110,16 +110,23 @@ export async function saveMessage(
   role: "user" | "assistant",
   content: string,
   referencedProductIds: string[] = [],
-  referencedInspirationIds: string[] = []
-) {
+  referencedInspirationIds: string[] = [],
+  cards?: { proposals?: unknown[]; linkChoices?: unknown[] }
+): Promise<string | null> {
   const supabase = getSupabaseAdmin();
-  await supabase.from("messages").insert({
-    conversation_id: conversationId,
-    role,
-    content,
-    referenced_product_ids: referencedProductIds,
-    referenced_inspiration_ids: referencedInspirationIds,
-  });
+  const hasCards = Boolean(cards?.proposals?.length || cards?.linkChoices?.length);
+  const { data: saved } = await supabase
+    .from("messages")
+    .insert({
+      conversation_id: conversationId,
+      role,
+      content,
+      referenced_product_ids: referencedProductIds,
+      referenced_inspiration_ids: referencedInspirationIds,
+      ...(hasCards ? { tool_calls: cards } : {}),
+    })
+    .select("id")
+    .maybeSingle();
 
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (role === "user") {
@@ -131,6 +138,7 @@ export async function saveMessage(
     if (convo && !convo.title) patch.title = generateTitleFromMessage(content);
   }
   await supabase.from("conversations").update(patch).eq("id", conversationId);
+  return (saved?.id as string | undefined) ?? null;
 }
 
 export async function updateLastShownProducts(conversationId: string, productIds: string[]) {

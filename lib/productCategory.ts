@@ -74,7 +74,6 @@ const KNOWN_CATEGORY_SLUGS = new Set<string>([
 
 const FALLBACK_CATEGORY_PARENTS: Partial<Record<CategorySlug, CategorySlug>> = {
   consoles: "tables",
-  lighting: "accessories",
   rugs: "accessories",
 };
 
@@ -115,12 +114,16 @@ const COMPARATIVE_CATEGORY_PATTERN = new RegExp(
   "gi",
 );
 
+/** "Table lamp" and "floor light" are lighting: the first word only says where it stands. */
+const LAMP_MODIFIERS = /\b(?:table|floor|desk|wall|ceiling|bedside)[\s-]+(?=(?:lamps?|lights?|lighting)\b)/gi;
+const LAMP_SUFFIXES = /\b(lampada|lampade|lampe|lampes|l\u00e1mpara)\s+(?:da|de|di)\s+(?:tavolo|terra|table|mesa|bureau|pie)\b/gi;
+
 function stripComparativeCategoryMentions(text: string): {
   text: string;
   referencedCategories: Set<CategorySlug>;
 } {
   const referencedCategories = new Set<CategorySlug>();
-  const cleanedText = text.replace(COMPARATIVE_CATEGORY_PATTERN, (_match, keyword: string) => {
+  const cleanedText = text.replace(LAMP_MODIFIERS, "").replace(LAMP_SUFFIXES, "$1").replace(COMPARATIVE_CATEGORY_PATTERN, (_match, keyword: string) => {
     const category = CATEGORY_KEYWORD_ENTRIES.find((entry) => entry.keyword === keyword.toLowerCase())?.slug;
     if (category) referencedCategories.add(category);
     return " ";

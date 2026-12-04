@@ -1,7 +1,7 @@
 // Signed, expiring tokens so a reviewed proposal cannot be altered by the browser.
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-export const PROPOSAL_TTL_MS = 30 * 60_000;
+export const PROPOSAL_TTL_MS = 7 * 24 * 60 * 60_000;
 
 function sign(body: string, secret: string): Buffer {
   return createHmac("sha256", secret).update(body).digest();

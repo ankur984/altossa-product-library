@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { cardKey } from "@/lib/cardKey";
 import {
   createConversation,
   deleteConversation as apiDeleteConversation,
@@ -26,6 +27,9 @@ export interface ChatMessageVM {
   inspirations?: Inspiration[];
   proposals?: ProductProposal[];
   linkChoices?: LinkChoice[];
+  decisions?: Record<string, string>;
+  /** The reply failed or was stopped. */
+  failed?: boolean;
   pending?: boolean;
   bulk?: {
     total: number;
@@ -42,6 +46,10 @@ interface ChatContextValue {
   sending: boolean;
   catalogVersion: number;
   sendMessage: (text: string) => Promise<void>;
+  /** A message handed back to the composer for editing. */
+  draft: { text: string; nonce: number } | null;
+  editMessage: (text: string) => void;
+  markDecided: (messageId: string, token: string, note: string) => void;
   stopGeneration: () => void;
   newChat: () => void;
   switchConversation: (id: string) => Promise<void>;
@@ -61,6 +69,13 @@ export function ChatProvider({ projectId, children }: { projectId: string; child
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageVM[]>([]);
   const [sending, setSending] = useState(false);
+  const [draft, setDraft] = useState<{ text: string; nonce: number } | null>(null);
+  const editMessage = useCallback((text: string) => setDraft((prev) => ({ text, nonce: (prev?.nonce ?? 0) + 1 })), []);
+  const markDecided = useCallback((messageId: string, token: string, note: string) => {
+    setMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, decisions: { ...m.decisions, [cardKey(token)]: note } } : m))
+    );
+  }, []);
   const [catalogVersion, setCatalogVersion] = useState(0);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const activeId = useRef<string | null>(null);
@@ -96,6 +111,9 @@ export function ChatProvider({ projectId, children }: { projectId: string; child
           id: m.id,
           role: m.role as "user" | "assistant",
           content: m.content,
+          proposals: m.tool_calls?.proposals,
+          linkChoices: m.tool_calls?.linkChoices,
+          decisions: m.tool_calls?.decisions,
           products: (m.referenced_product_ids ?? [])
             .map((pid) => productById.get(pid))
             .filter(Boolean) as Product[],
@@ -245,7 +263,7 @@ export function ChatProvider({ projectId, children }: { projectId: string; child
                 prev.map((m) =>
                   m.id === pendingId
                     ? {
-                        id: `assistant-${Date.now()}`,
+                        id: data.messageId ?? `assistant-${Date.now()}`,
                         role: "assistant",
                         content: data.reply,
                         products: data.products,
@@ -272,6 +290,7 @@ export function ChatProvider({ projectId, children }: { projectId: string; child
               ? {
                   ...m,
                   pending: false,
+                  failed: true,
                   content: isAbort
                     ? streamedText || "Generation stopped."
                     : `Something went wrong: ${(err as Error).message}`,
@@ -282,8 +301,11 @@ export function ChatProvider({ projectId, children }: { projectId: string; child
         );
         if (!isAbort) return;
       } finally {
-        if (abortRef.current === controller) abortRef.current = null;
-        setSending(false);
+        // A newer message may already be running (retry while stuck); leave its state alone.
+        if (abortRef.current === controller || abortRef.current === null) {
+          abortRef.current = null;
+          setSending(false);
+        }
       }
     },
     [projectId, refreshConversations]
@@ -298,6 +320,9 @@ export function ChatProvider({ projectId, children }: { projectId: string; child
         sending,
         catalogVersion,
         sendMessage,
+        draft,
+        editMessage,
+        markDecided,
         stopGeneration,
         newChat,
         switchConversation,

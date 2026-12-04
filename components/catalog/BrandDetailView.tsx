@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { deleteBrand, fetchBrand } from "@/lib/client/api";
+import { fetchBrand } from "@/lib/client/api";
 import { ProductGrid } from "@/components/catalog/ProductGrid";
+import { BrandActions } from "@/components/catalog/BrandActions";
+import { listingCommand } from "@/lib/listingRequest";
 import { CopyProductsDialog } from "@/components/project/CopyProductsDialog";
 import { useChat } from "@/components/chat/ChatContext";
 import { useProject } from "@/components/project/ProjectContext";
@@ -14,7 +16,7 @@ import { useProjectPresentation } from "@/components/project/ProjectPresentation
 export function BrandDetailView({ brandId }: { brandId: string }) {
   const { projectId } = useProject();
   const router = useRouter();
-  const { catalogVersion, openProduct } = useChat();
+  const { catalogVersion, openProduct, sendMessage, sending } = useChat();
   const {
     selectedItems,
     toggleSelection,
@@ -30,7 +32,6 @@ export function BrandDetailView({ brandId }: { brandId: string }) {
     () => new Set(selectedItems.filter((item) => item.type === "product").map((item) => item.id)),
     [selectedItems],
   );
-  const [busy, setBusy] = useState(false);
   const { data, loading } = useCachedList(
     `brandDetail:${projectId}:${brandId}`,
     () => fetchBrand(projectId, brandId),
@@ -52,17 +53,6 @@ export function BrandDetailView({ brandId }: { brandId: string }) {
   if (!brand) return <div className="p-6 text-sm text-muted">Brand not found.</div>;
 
   const isOwner = brand.project_id === projectId;
-
-  const removeReference = async () => {
-    if (!confirm(`Remove "${brand.name}" from this project? The original stays in its source project.`)) return;
-    setBusy(true);
-    try {
-      await deleteBrand(projectId, brand.id);
-      router.push(`/p/${projectId}/brands`);
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <div>
@@ -126,15 +116,20 @@ export function BrandDetailView({ brandId }: { brandId: string }) {
             {brand.website_url}
           </a>
         )}
-        {!isOwner && (
-          <button
-            onClick={removeReference}
-            disabled={busy}
-            className="mt-3 block rounded-md border border-danger/40 px-4 py-1.5 text-xs text-danger hover:bg-danger/10"
-          >
-            Remove from this project
-          </button>
-        )}
+        <div className="mt-3 flex flex-wrap items-start gap-2">
+          {brand.website_url && (
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => sendMessage(listingCommand(brand.website_url!, { brand: brand.name }))}
+              className="rounded-md bg-accent px-3 py-1 text-xs font-medium text-accent-foreground disabled:opacity-50"
+              title="Read the products linked from this page and review them in the chat"
+            >
+              Find products on this page
+            </button>
+          )}
+          <BrandActions key={brand.id} brand={brand} owned={isOwner} productCount={products.length} onDeleted={() => router.push(`/p/${projectId}/brands`)} />
+        </div>
       </div>
       <ProductGrid
         products={products}

@@ -3,16 +3,24 @@
 import { useState } from "react";
 import { useChat } from "@/components/chat/ChatContext";
 import type { LinkChoice } from "@/lib/types";
+import { listingCommand } from "@/lib/listingRequest";
 
-export function LinkChoiceCard({ choice }: { choice: LinkChoice }) {
-  const { bumpCatalog, sendMessage } = useChat();
+export function LinkChoiceCard({ choice, messageId, decision: saved }: { choice: LinkChoice; messageId: string; decision?: string }) {
+  const { bumpCatalog, sendMessage, markDecided } = useChat();
   const [name, setName] = useState(choice.name);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
+  const [reviewed, setDone] = useState(false);
+  const [note, setStatus] = useState<string | null>(null);
+  const done = reviewed || Boolean(saved);
+  const status = saved ?? note;
 
   const pick = async (destination: string) => {
     setStatus(null);
+    if (destination === "products") {
+      // Leaves the card open, so the page can still be saved to a section.
+      await sendMessage(listingCommand(choice.url, { from: choice.from, brand: choice.brand }));
+      return;
+    }
     if (destination === "catalogue") {
       setDone(true);
       await sendMessage(`Import the full catalogue from ${choice.url}`);
@@ -23,12 +31,13 @@ export function LinkChoiceCard({ choice }: { choice: LinkChoice }) {
       const response = await fetch("/api/proposals/link", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: choice.token, destination, name }),
+        body: JSON.stringify({ token: choice.token, destination, name, messageId }),
       });
       const data = await response.json().catch(() => null);
       if (!response.ok) throw new Error(data?.error ?? data?.message ?? "Request failed.");
       setStatus(data.message);
       setDone(true);
+      markDecided(messageId, choice.token, data.message);
       bumpCatalog();
     } catch (error) {
       setStatus((error as Error).message);
@@ -78,10 +87,7 @@ export function LinkChoiceCard({ choice }: { choice: LinkChoice }) {
           <button
             className={`${button} border border-border text-muted hover:text-foreground`}
             disabled={busy}
-            onClick={() => {
-              setDone(true);
-              setStatus("Nothing was saved.");
-            }}
+            onClick={() => (choice.from ? setDone(true) : pick("skip"))}
           >
             Skip
           </button>

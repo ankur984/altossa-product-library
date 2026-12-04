@@ -6,6 +6,7 @@ import { fetchBrands } from "@/lib/client/api";
 import { useChat } from "@/components/chat/ChatContext";
 import { useProject } from "@/components/project/ProjectContext";
 import { useCachedList } from "@/components/project/CatalogCacheContext";
+import { BrandActions } from "@/components/catalog/BrandActions";
 
 export function BrandDirectory() {
   const { projectId } = useProject();
@@ -53,11 +54,8 @@ export function BrandDirectory() {
       ) : (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {list.map((b) => (
-            <Link
-              key={b.id}
-              href={`/p/${projectId}/brands/${b.id}`}
-              className="flex flex-col gap-1 rounded-lg border border-border bg-surface p-4 transition-colors hover:border-accent/50"
-            >
+            <div key={b.id} className="flex flex-col gap-1 rounded-lg border border-border bg-surface p-4 transition-colors hover:border-accent/50">
+              <Link href={`/p/${projectId}/brands/${b.id}`} className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
                 <p className="font-semibold text-base text-foreground">{b.name}</p>
                 {b.is_owner === false && (
@@ -70,7 +68,9 @@ export function BrandDirectory() {
                 {b.product_count} product{b.product_count === 1 ? "" : "s"}
                 {b.country ? ` · ${b.country}` : ""}
               </p>
-            </Link>
+              </Link>
+              <BrandActions brand={b} owned={b.is_owner !== false} productCount={b.product_count} />
+            </div>
           ))}
         </div>
       )}

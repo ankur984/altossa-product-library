@@ -6,6 +6,8 @@ import { ChatProductCard } from "@/components/chat/ChatProductCard";
 import { InspirationChatCard } from "@/components/chat/InspirationChatCard";
 import { ProposalCard } from "@/components/chat/ProposalCard";
 import { LinkChoiceCard } from "@/components/chat/LinkChoiceCard";
+import { useChat } from "@/components/chat/ChatContext";
+import { cardKey } from "@/lib/cardKey";
 import { LinkifiedText } from "@/components/chat/LinkifiedText";
 import type { Product } from "@/lib/types";
 
@@ -17,6 +19,8 @@ export function MessageBubble({
   onOpenProduct: (p: Product) => void;
 }) {
   const isUser = message.role === "user";
+  const { sendMessage, editMessage } = useChat();
+  const action = "rounded-md border border-border px-2 py-0.5 text-[11px] text-muted hover:text-foreground";
 
   if (message.pending) {
     return (
@@ -50,11 +54,22 @@ export function MessageBubble({
             <LinkifiedText text={message.content} isUser={isUser} />
           </div>
         )}
+        {isUser && (
+          <div className="flex justify-end gap-1.5">
+            <button type="button" className={action} onClick={() => sendMessage(message.content)} title="Send this message again">
+              Retry
+            </button>
+            <button type="button" className={action} onClick={() => editMessage(message.content)} title="Edit and send again">
+              Edit
+            </button>
+          </div>
+        )}
+        {message.failed && <p className="text-[11px] text-danger">No complete reply. Use Retry or Edit on your message.</p>}
         {message.proposals?.map((proposal) => (
-          <ProposalCard key={proposal.token} proposal={proposal} />
+          <ProposalCard key={proposal.token} proposal={proposal} messageId={message.id} decision={message.decisions?.[cardKey(proposal.token)]} />
         ))}
         {message.linkChoices?.map((choice) => (
-          <LinkChoiceCard key={choice.token} choice={choice} />
+          <LinkChoiceCard key={choice.token} choice={choice} messageId={message.id} decision={message.decisions?.[cardKey(choice.token)]} />
         ))}
         {Boolean(message.products?.length || message.inspirations?.length) && (
           <div className="flex min-w-0 flex-col gap-2">

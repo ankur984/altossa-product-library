@@ -5,14 +5,17 @@ import { useChat } from "@/components/chat/ChatContext";
 import { useProject } from "@/components/project/ProjectContext";
 import type { ProductProposal } from "@/lib/types";
 
-export function ProposalCard({ proposal }: { proposal: ProductProposal }) {
+export function ProposalCard({ proposal, messageId, decision: saved }: { proposal: ProductProposal; messageId: string; decision?: string }) {
   const { projectId } = useProject();
-  const { bumpCatalog } = useChat();
+  const { bumpCatalog, markDecided } = useChat();
   const [name, setName] = useState(proposal.name);
   const [brandName, setBrandName] = useState(proposal.brandName ?? "");
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
+  const [reviewed, setDone] = useState(false);
+  const [note, setStatus] = useState<string | null>(null);
+  // A decision already made stays made, wherever the card is shown again.
+  const done = reviewed || Boolean(saved);
+  const status = saved ?? note;
 
   const decide = async (decision: "approve" | "reject", addToPresentation = false) => {
     setBusy(true);
@@ -21,7 +24,7 @@ export function ProposalCard({ proposal }: { proposal: ProductProposal }) {
       const response = await fetch("/api/proposals", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: proposal.token, decision, name, brandName }),
+        body: JSON.stringify({ token: proposal.token, decision, name, brandName, messageId }),
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || data?.status === "failed") throw new Error(data?.error ?? data?.message ?? "Request failed.");
@@ -36,6 +39,7 @@ export function ProposalCard({ proposal }: { proposal: ProductProposal }) {
       }
       setStatus(message);
       setDone(true);
+      markDecided(messageId, proposal.token, message);
       if (decision === "approve") bumpCatalog();
     } catch (error) {
       setStatus((error as Error).message);

@@ -1,6 +1,7 @@
 import { generateObject } from "ai";
 import { z } from "zod";
 import { withGroqRetry } from "@/lib/groq/client";
+import { config } from "@/lib/config";
 import { tavilyExtract } from "@/lib/tavily";
 import { tokensFrom } from "@/lib/textTokens";
 import { absolutize, fetchPageSignals, hasUsableSignal, extractOrgNames, looksLikeSiteOwner, type PageSignals } from "@/lib/pageSignals";
@@ -319,7 +320,8 @@ function productFromOgOrTitle(
   })();
 
   // Try dash/pipe separator first
-  const sep = title.match(/^(.+?)\s*[|\-–\u2014]\s*(.+)$/);
+  // A hyphen separates only when spaced, so "Mid-Century" stays one word.
+  const sep = title.match(/^(.+?)(?:\s*[|\u2013\u2014]\s*|\s+-\s+)(.+)$/);
   if (sep) {
     const [, left, right] = sep;
     const leftKey = left.toLowerCase().replace(/\s+/g, "");
@@ -581,7 +583,9 @@ export async function extractProductFromUrl(
     generateObject({
       model,
       schema: extractionSchema,
-      maxOutputTokens: 700,
+      // Reasoning models spend part of this before writing the JSON.
+      maxOutputTokens: 2000,
+      providerOptions: config.groq.textModel.includes("gpt-oss") ? { groq: { reasoningEffort: "low" } } : undefined,
       prompt: `Extract structured product information for a luxury furniture/interior-design catalogue from the following webpage content. The source URL is ${url}. If a value is not clearly present, use null (or "other" for categoryHint). If the content doesn't actually describe a specific product at all, return an empty string for name - do not invent one. Distinguish the product's brand/manufacturer from the retailer or marketplace selling it (the website itself is often just the retailer, not the brand) and from the individual designer credited for it, when those are different. For categoryHint, classify the individual product type rather than copying a broad navigation category. Only return a specific type when the product page explicitly supports it; categoryEvidence must be a short verbatim quote from the provided page text that names that type, otherwise set categoryHint to "other" and categoryEvidence to null. Do not use a nearby product, menu category, or comparative mention as evidence.\n\n${context}`,
     })
   );
