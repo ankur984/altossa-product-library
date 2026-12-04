@@ -1074,6 +1074,7 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+#variable_conflict use_variable
 declare
   alias jsonb;
   identity_key jsonb;

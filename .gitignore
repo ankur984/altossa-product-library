@@ -47,3 +47,6 @@ supabase/.temp
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local secrets notes
+/keys.txt

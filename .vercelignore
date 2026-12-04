@@ -4,3 +4,6 @@
 .env*
 /diagnostics
 /batch-intake-diagnostics
+
+# local secrets notes
+/keys.txt
