@@ -1,0 +1,43 @@
+{
+  "name": "altossa-product-library",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "test": "node --test tests/*.test.mjs",
+    "crawl:brand": "node scripts/brand-crawl-background.mjs",
+    "diagnostics:sync": "node scripts/sync-batch-intake-diagnostics.mjs"
+  },
+  "dependencies": {
+    "@ai-sdk/groq": "^4.0.77",
+    "@supabase/supabase-js": "^2.119.0",
+    "ai": "^7.0.164",
+    "cheerio": "^1.2.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "date-fns": "^4.4.0",
+    "lucide-react": "^1.70.0",
+    "nanoid": "^6.0.2",
+    "next": "16.4.5",
+    "playwright-core": "^1.65.1",
+    "pptxgenjs": "^4.0.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "sharp": "^0.35.5",
+    "tailwind-merge": "^3.7.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.4.5",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}

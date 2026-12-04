@@ -1,0 +1,6 @@
+# Leading slash = project root only. Without it, same-named folders inside app/ are dropped too.
+/node_modules
+/.next
+.env*
+/diagnostics
+/batch-intake-diagnostics

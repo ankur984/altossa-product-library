@@ -1,0 +1,160 @@
+@import "tailwindcss";
+
+/* Light theme only. */
+:root {
+  color-scheme: light;
+  --background: #f7f8fa;
+  --surface: #ffffff;
+  --surface-raised: #f1f3f6;
+  --header: #ffffff;
+  --chat-panel: #fbfbfc;
+  --foreground: #17191e;
+  --muted: #5f6672;
+  --border: #e4e7ec;
+  --border-strong: #cbd1da;
+  --accent: #24467a;
+  --accent-hover: #1a355f;
+  --accent-foreground: #ffffff;
+  --danger: #b42318;
+  --danger-foreground: #ffffff;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-header: var(--header);
+  --color-chat-panel: var(--chat-panel);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-danger: var(--danger);
+  --color-danger-foreground: var(--danger-foreground);
+  --font-sans: var(--font-inter);
+  --font-serif: var(--font-inter);
+}
+
+* {
+  border-color: var(--border);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.project-header-nav {
+  scrollbar-width: none;
+}
+
+.project-header-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.project-header-nav-link {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 2.5rem;
+  align-items: center;
+  padding: 0 0.65rem;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  transition: color 180ms ease;
+}
+
+.project-header-nav-link::after {
+  position: absolute;
+  right: 0.65rem;
+  bottom: 0.25rem;
+  left: 0.65rem;
+  height: 2px;
+  border-radius: 9999px;
+  background-color: transparent;
+  content: "";
+  opacity: 0;
+  transform: scaleX(0.75);
+  transition:
+    background-color 180ms ease,
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+.project-header-nav-link:hover {
+  color: var(--accent-hover);
+}
+
+.project-header-nav-link[aria-current="page"] {
+  color: var(--foreground);
+}
+
+.project-header-nav-link[aria-current="page"]::after {
+  background-color: var(--accent);
+  opacity: 1;
+  transform: scaleX(1);
+}
+
+.project-header-nav-link[aria-current="page"]:hover {
+  color: var(--accent-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-header-nav-link,
+  .project-header-nav-link::after {
+    transition: none;
+  }
+}
+
+main[data-sidebar-collapsed="true"] > .brand-import-content {
+  max-width: none;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--foreground);
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.line-clamp-2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.line-clamp-3 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}

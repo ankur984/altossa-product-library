@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/batch-intake/worker",
+      "schedule": "0 3 * * *"
+    }
+  ]
+}
