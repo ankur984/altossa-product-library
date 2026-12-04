@@ -438,6 +438,7 @@ export async function extractProductFromUrl(
     if (
       fromJsonLd &&
       fromJsonLd.images.length > 0 &&
+      fromJsonLd.description &&
       !isBroadProductCategoryLabel(jsonLdSourceCategory?.name)
     ) {
       const host = hostOf(finalUrl);
@@ -516,10 +517,10 @@ export async function extractProductFromUrl(
     }
   }
 
-  // Fast path #2: OG tags / page title + gallery - fires when JSON-LD has no
-  // Product node (common on luxury brand WordPress sites like PIANCA). Avoids
-  // the Groq call entirely, eliminating rate-limit stalls.
-  if (signals) {
+  // Safety net for when the model cannot answer: name and images from the page's
+  // own tags (common on brand sites with no Product data, such as PIANCA).
+  const quickResult = () => {
+    if (!signals) return null;
     const fromOg = productFromOgOrTitle(signals, finalUrl);
     const ogSourceCategory = fromOg
       ? categoryFromProductPage(signals, fromOg.name)
@@ -543,7 +544,7 @@ export async function extractProductFromUrl(
       );
       if (ranked.length > 0) {
         const imageUrls = ranked.slice(0, 10).map((c) => c.url);
-        return {
+        const quick: ExtractedProductData = {
           name: fromOg.name,
           brandName,
           designerName,
@@ -572,10 +573,13 @@ export async function extractProductFromUrl(
             fromOg.categoryHint,
           ),
         };
+        return quick;
       }
     }
-  }
+    return null;
+  };
 
+  const structured = signals ? productFromJsonLd(signals.jsonLd, finalUrl) : null;
   const jsonLdImages = signals ? imagesFromJsonLd(signals.jsonLd, finalUrl) : [];
   const nameHints = buildNameHints(signals?.title ?? null, finalUrl);
 
@@ -586,13 +590,15 @@ export async function extractProductFromUrl(
         signals.jsonLd.length ? `JSON-LD data: ${JSON.stringify(signals.jsonLd).slice(0, 2500)}` : "",
         signals.byline.brandName ? `A byline elsewhere on the page names "${signals.byline.brandName}" as the brand/maker - use it for brandName unless the page content clearly says otherwise.` : "",
         signals.byline.designerName ? `A byline elsewhere on the page names "${signals.byline.designerName}" as the individual designer - use it for designerName unless the page content clearly says otherwise.` : "",
-        `Page text: ${signals.textSnippet.slice(0, 4000)}`,
+        `Page text: ${((signals.mainTextSnippet?.length ?? 0) > 200 ? signals.mainTextSnippet! : signals.textSnippet).slice(0, 4000)}`,
       ]
         .filter(Boolean)
         .join("\n\n")
     : `Page text: ${fallbackText ?? ""}`;
 
-  const { object } = await withGroqRetry((model) =>
+  let object: z.infer<typeof extractionSchema>;
+  try {
+    ({ object } = await withGroqRetry((model) =>
     generateObject({
       model,
       schema: extractionSchema,
@@ -601,7 +607,12 @@ export async function extractProductFromUrl(
       providerOptions: config.groq.textModel.includes("gpt-oss") ? { groq: { reasoningEffort: "low" } } : undefined,
       prompt: `Extract structured product information for a luxury furniture/interior-design catalogue from the following webpage content. The source URL is ${url}. If a value is not clearly present, use null (or "other" for categoryHint). If the content doesn't actually describe a specific product at all, return an empty string for name - do not invent one. Distinguish the product's brand/manufacturer from the retailer or marketplace selling it (the website itself is often just the retailer, not the brand) and from the individual designer credited for it, when those are different. For categoryHint, classify the individual product type rather than copying a broad navigation category. Only return a specific type when the product page explicitly supports it; categoryEvidence must be a short verbatim quote from the provided page text that names that type, otherwise set categoryHint to "other" and categoryEvidence to null. Do not use a nearby product, menu category, or comparative mention as evidence.\n\n${context}`,
     })
-  );
+    ));
+  } catch (error) {
+    const quick = signal?.aborted ? null : quickResult();
+    if (quick) return quick;
+    throw error;
+  }
 
   if (!object.name.trim()) {
     // Some sites mark product pages as listings, and the model then declines to name one.
@@ -611,6 +622,9 @@ export async function extractProductFromUrl(
     object.designerName ??= titled.designerName;
     object.description ??= titled.description;
   }
+
+  // The shop's own structured price is exact.
+  object.priceText = structured?.priceText ?? object.priceText;
 
   const host = hostOf(finalUrl);
   // The model sometimes infers the retailer's own name as the brand (e.g.

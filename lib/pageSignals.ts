@@ -386,11 +386,18 @@ export function parsePageSignalsFromHtml(html: string, finalUrl: string): PageSi
     });
   });
 
-  const bodyText = $("body").text().replace(/\s+/g, " ").trim().slice(0, 6000);
+  // Style sheets and scripts are not page text.
+  const readable = $("body").clone();
+  readable.find("script, style, noscript, template, svg, iframe, select").remove();
+  const bodyText = readable.text().replace(/\s+/g, " ").trim().slice(0, 6000);
   const mainContent = $("main, article, [role='main']").first();
-  const contentText = (mainContent.length ? mainContent.clone() : $("body").clone());
-  contentText.find("nav, header, footer, [role='navigation'], .site-header, .site-footer, .navigation, .menu, .breadcrumbs, .breadcrumb, .related-products").remove();
-  const mainTextSnippet = contentText.text().replace(/\s+/g, " ").trim().slice(0, 6000);
+  const contentText = (mainContent.length ? mainContent.clone() : readable.clone());
+  contentText.find("script, style, noscript, template, svg, iframe, select, nav, header, footer, [role='navigation'], .site-header, .site-footer, .navigation, .menu, .breadcrumbs, .breadcrumb, .related-products").remove();
+  const mainText = contentText.text().replace(/\s+/g, " ").trim();
+  // Shop menus can run for pages; the product starts at its heading.
+  const heading = $("h1").first().text().replace(/\s+/g, " ").trim();
+  const headingAt = heading.length > 2 ? mainText.indexOf(heading) : -1;
+  const mainTextSnippet = mainText.slice(Math.max(0, headingAt), Math.max(0, headingAt) + 6000);
 
   let host: string | null = null;
   try {

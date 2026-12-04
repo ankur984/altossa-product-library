@@ -3,6 +3,7 @@ import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { extractBrandCatalogue, type ExtractProgressEvent } from "@/lib/bulk/brandCatalogueService";
 import { analyzeBrandCatalogueQa } from "@/lib/bulk/brandCatalogueQa";
 import { isJobActive, type LibraryJob } from "@/lib/libraryJob";
+import { IMAGE_BATCH, storeCatalogueImages } from "@/lib/brandImages";
 
 const QA_BATCH = 50;
 // Four at a time with 60 s each stays inside one step's 300 s.
@@ -113,6 +114,18 @@ async function extract(projectId: string, run: Row, options: { retryFailed?: boo
   return events;
 }
 
+/** Saves images for what this import added, a batch at a time, then moves on to the checks. */
+async function storeImages(run: Row): Promise<LibraryJob> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("brand_catalogue_products").select("id, brand_id, images")
+    .eq("brand_id", run.brand_id as string).eq("image_status", "pending")
+    .gte("extracted_at", run.created_at as string).limit(IMAGE_BATCH);
+  if (error) throw new Error(error.message);
+  if (!data?.length) return { action: "qa", offset: 0 };
+  await storeCatalogueImages(data);
+  return { action: "images" };
+}
+
 /** Source-page checks on what this import added, a batch at a time. */
 async function checkQuality(projectId: string, run: Row, offset: number): Promise<LibraryJob | null> {
   const { data, error } = await getSupabaseAdmin()
@@ -142,6 +155,7 @@ async function checkQuality(projectId: string, run: Row, offset: number): Promis
 export async function runBrandJob(projectId: string, runId: string, job: LibraryJob): Promise<LibraryJob | null> {
   const run = await findRun(projectId, runId);
   if (!run) return null;
+  if (job.action === "images") return storeImages(run);
   if (job.action === "qa") return checkQuality(projectId, run, job.offset ?? 0);
   if (run.control_state === "stop_requested" || run.control_state === "pause_requested") {
     await updateRun(runId, { control_state: run.control_state === "stop_requested" ? "stopped" : "paused" });
@@ -166,5 +180,5 @@ export async function runBrandJob(projectId: string, runId: string, job: Library
     ? { action: "process", retried: job.retried }
     : done.failed > 0 && !job.retried && !retryFailed ? { action: "retry_failed", retried: true } : null;
   if (next) await updateRun(runId, { status: "ready" });
-  return next ?? { action: "qa", offset: 0 };
+  return next ?? { action: "images" };
 }

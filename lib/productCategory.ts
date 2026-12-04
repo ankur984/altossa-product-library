@@ -25,7 +25,7 @@ const CATEGORY_KEYWORDS: [CategorySlug, string[]][] = [
   ["coffee-tables", ["coffee table", "cocktail table", "low table", "tavolino", "tavolini"]],
   ["side-tables", ["side table", "end table", "nightstand", "bedside table", "comodino", "comodini", "accent table"]],
   ["tables", ["table", "tavolo", "tavoli"]],
-  ["beds", ["bed", "headboard", "letto", "letti", "testiera"]],
+  ["beds", ["bed", "daybed", "day bed", "headboard", "letto", "letti", "testiera"]],
   ["lighting", ["lamp", "light", "lighting", "chandelier", "sconce", "pendant", "lampada", "lampade", "illuminazione"]],
   ["rugs", ["rug", "carpet", "tappeto", "tappeti"]],
   ["storage", ["cabinet", "shelf", "shelving", "storage", "sideboard", "credenza", "bookcase", "madia", "madie", "armadio", "armadi", "wardrobe", "wardrobes", "libreria", "librerie", "boiserie", "casegoods", "contenitore", "contenitori"]],

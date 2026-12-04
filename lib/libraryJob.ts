@@ -3,7 +3,7 @@ export const MAX_DISCOVERED_PRODUCTS = 5000;
 /** One step is limited to five minutes, so a job silent for longer than this has died. */
 export const JOB_STALE_MS = 12 * 60_000;
 
-export type LibraryAction = "start" | "process" | "retry_failed" | "discover_more" | "qa";
+export type LibraryAction = "start" | "process" | "retry_failed" | "discover_more" | "images" | "qa";
 export interface LibraryJob {
   action: LibraryAction;
   retryBatches?: number;
