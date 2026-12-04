@@ -1,5 +1,6 @@
 "use client";
 
+import { steadyFetch } from "@/lib/client/steadyFetch";
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
 
 export type PresentationItemType = "product" | "catalogue_product" | "inspiration";
@@ -86,7 +87,7 @@ export function ProjectPresentationProvider({
       let added = 0;
       let duplicates = 0;
       for (let offset = 0; offset < itemsToAdd.length; offset += 100) {
-        const response = await fetch(`/api/projects/${projectId}/presentation`, {
+        const response = await steadyFetch(`/api/projects/${projectId}/presentation`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ items: itemsToAdd.slice(offset, offset + 100) }),

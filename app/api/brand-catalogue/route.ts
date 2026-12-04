@@ -156,14 +156,12 @@ export async function GET(req: NextRequest) {
 
   try {
   const summaries = await Promise.all((brands ?? []).map(async (brand) => {
-    const [all, active, imports] = await Promise.all([
+    const [all, active] = await Promise.all([
       supabase.from("brand_catalogue_products").select("id", { count: "exact", head: true }).eq("brand_id", brand.id),
       supabase.from("brand_catalogue_products").select("id", { count: "exact", head: true }).eq("brand_id", brand.id).is("duplicate_of_id", null),
-      supabase.from("library_import_runs").select("id", { count: "exact", head: true })
-        .eq("brand_id", brand.id).eq("project_id", projectId),
     ]);
-    if (all.error || active.error || imports.error) {
-      throw new Error(all.error?.message ?? active.error?.message ?? imports.error?.message);
+    if (all.error || active.error) {
+      throw new Error(all.error?.message ?? active.error?.message);
     }
     return {
       id: brand.id as string,
@@ -172,13 +170,12 @@ export async function GET(req: NextRequest) {
       productCount: all.count ?? 0,
       activeProductCount: active.count ?? 0,
       archivedDuplicateCount: Math.max(0, (all.count ?? 0) - (active.count ?? 0)),
-      hasImportRun: (imports.count ?? 0) > 0,
       categories: [],
       products: [],
     };
   }));
   const importedBrands = summaries
-    .filter((brand) => brand.productCount > 0 || brand.hasImportRun)
+    .filter((brand) => brand.productCount > 0)
     .map((brand) => ({
       id: brand.id,
       name: brand.name,
@@ -262,7 +259,22 @@ export async function DELETE(req: NextRequest) {
         .maybeSingle();
       if (brandError) return NextResponse.json({ error: brandError.message }, { status: 500 });
       if (!brand) return NextResponse.json({ error: "Brand not found in this project." }, { status: 404 });
-      return NextResponse.json(await deleteCatalogueProducts({ brandId }));
+      const result = await deleteCatalogueProducts({ brandId });
+      const runs = await supabase.from("library_import_runs").delete().eq("brand_id", brandId).eq("project_id", projectId);
+      if (runs.error) throw new Error(runs.error.message);
+      // The brand itself goes too, unless products or another project still use it.
+      const [owned, shared] = await Promise.all([
+        supabase.from("products").select("id", { count: "exact", head: true }).eq("brand_id", brandId),
+        supabase.from("project_brands").select("brand_id", { count: "exact", head: true }).eq("brand_id", brandId).neq("project_id", projectId),
+      ]);
+      if (owned.error || shared.error) throw new Error(owned.error?.message ?? shared.error?.message);
+      let brandRemoved = false;
+      if (!owned.count && !shared.count) {
+        const removed = await supabase.from("brands").delete().eq("id", brandId).eq("project_id", projectId);
+        if (removed.error) throw new Error(removed.error.message);
+        brandRemoved = true;
+      }
+      return NextResponse.json({ ...result, brandRemoved });
     }
 
     const rawIds = body.productIds;

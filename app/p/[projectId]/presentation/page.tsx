@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { steadyFetch } from "@/lib/client/steadyFetch";
 import { useProject } from "@/components/project/ProjectContext";
 import { useProjectPresentation } from "@/components/project/ProjectPresentationContext";
 import { SmartImage } from "@/components/common/SmartImage";
@@ -97,30 +98,39 @@ export default function PresentationPage() {
 
   const groups = useMemo(() => groupItems(items), [items]);
 
+  const pendingOrder = useRef<PresentationItem[] | null>(null);
+  const orderInFlight = useRef(false);
+
+  // The list moves at once; saving follows, and only the latest order is sent.
   const saveOrder = async (nextItems: PresentationItem[], successMessage: string) => {
     setItems(nextItems);
-    setSaving(true);
     setError("");
     setNotice("");
+    pendingOrder.current = nextItems;
+    if (orderInFlight.current) return;
+    orderInFlight.current = true;
+    setSaving(true);
     try {
-      const response = await fetch(apiUrl, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          items: nextItems.map((item) => ({
-            id: item.id,
-            section_order: item.section_order,
-            sort_order: item.sort_order,
-          })),
-        }),
-      });
-      const data = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(typeof data?.error === "string" ? data.error : "Could not save presentation order.");
+      while (pendingOrder.current) {
+        const order: PresentationItem[] = pendingOrder.current;
+        pendingOrder.current = null;
+        const response = await steadyFetch(apiUrl, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            items: order.map((item) => ({ id: item.id, section_order: item.section_order, sort_order: item.sort_order })),
+          }),
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok) throw new Error(typeof data?.error === "string" ? data.error : "Could not save presentation order.");
+      }
       setNotice(successMessage);
     } catch (cause) {
+      pendingOrder.current = null;
       setError(cause instanceof Error ? cause.message : "Could not save presentation order.");
-      setItems(await loadItems());
+      await loadItems().then(setItems).catch(() => {});
     } finally {
+      orderInFlight.current = false;
       setSaving(false);
     }
   };
@@ -310,8 +320,8 @@ export default function PresentationPage() {
                   <h2 className="truncate font-semibold text-lg text-foreground">{group.title}</h2>
                 </div>
                 <span className="text-xs text-muted">{group.items.length} item{group.items.length === 1 ? "" : "s"}</span>
-                <button type="button" onClick={() => moveGroup(groupIndex, -1)} disabled={groupIndex === 0 || saving} aria-label={`Move ${group.title} section up`} className="rounded-md border border-border px-2.5 py-1 text-xs text-muted disabled:opacity-40">↑</button>
-                <button type="button" onClick={() => moveGroup(groupIndex, 1)} disabled={groupIndex === groups.length - 1 || saving} aria-label={`Move ${group.title} section down`} className="rounded-md border border-border px-2.5 py-1 text-xs text-muted disabled:opacity-40">↓</button>
+                <button type="button" onClick={() => moveGroup(groupIndex, -1)} disabled={groupIndex === 0} aria-label={`Move ${group.title} section up`} className="rounded-md border border-border px-2.5 py-1 text-xs text-muted disabled:opacity-40">↑</button>
+                <button type="button" onClick={() => moveGroup(groupIndex, 1)} disabled={groupIndex === groups.length - 1} aria-label={`Move ${group.title} section down`} className="rounded-md border border-border px-2.5 py-1 text-xs text-muted disabled:opacity-40">↓</button>
               </header>
               <div className="grid gap-3 p-4 sm:grid-cols-2">
                 {group.items.map((item, index) => (
@@ -353,8 +363,8 @@ export default function PresentationPage() {
                         >
                           {savingNoteIds.has(item.id) ? "Saving note…" : "Save note"}
                         </button>
-                        <button type="button" onClick={() => moveItem(group, index, -1)} disabled={index === 0 || saving} aria-label={`Move ${item.name} up`} className="rounded-md border border-border px-2.5 py-1 text-xs text-muted disabled:opacity-40">↑</button>
-                        <button type="button" onClick={() => moveItem(group, index, 1)} disabled={index === group.items.length - 1 || saving} aria-label={`Move ${item.name} down`} className="rounded-md border border-border px-2.5 py-1 text-xs text-muted disabled:opacity-40">↓</button>
+                        <button type="button" onClick={() => moveItem(group, index, -1)} disabled={index === 0} aria-label={`Move ${item.name} up`} className="rounded-md border border-border px-2.5 py-1 text-xs text-muted disabled:opacity-40">↑</button>
+                        <button type="button" onClick={() => moveItem(group, index, 1)} disabled={index === group.items.length - 1} aria-label={`Move ${item.name} down`} className="rounded-md border border-border px-2.5 py-1 text-xs text-muted disabled:opacity-40">↓</button>
                         <button type="button" onClick={() => void removeItem(item.id)} disabled={saving || savingNoteIds.has(item.id) || clearingAll} className="ml-auto rounded-md border border-danger/30 px-3 py-1 text-xs text-danger hover:bg-danger/5 disabled:opacity-40">Remove</button>
                       </div>
                     </div>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { SmartImage } from "@/components/common/SmartImage";
 import { CopyProductsDialog } from "@/components/project/CopyProductsDialog";
@@ -52,6 +52,8 @@ export function LibraryView({ returnProjectId }: { returnProjectId: string | nul
   const [error, setError] = useState<string | null>(null);
   const [url, setUrl] = useState("");
   const [importing, setImporting] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const stopRef = useRef(false);
   const [run, setRun] = useState<ImportRun | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -136,31 +138,89 @@ export function LibraryView({ returnProjectId }: { returnProjectId: string | nul
     }
   };
 
+  // Leaving the page ends the loop after the batch in progress.
+  useEffect(() => {
+    stopRef.current = false;
+    return () => { stopRef.current = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!importing) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [importing]);
+
+  const requestImport = async (body: Record<string, unknown>, repeatable: boolean) => {
+    for (let attempt = 1; ; attempt++) {
+      let response: Response | null = null;
+      try {
+        response = await fetch("/api/library/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      } catch (cause) {
+        if (!repeatable || attempt >= 3) throw cause;
+      }
+      if (response) {
+        const data = await response.json().catch(() => null);
+        if (response.ok && data?.run) return data;
+        if (!repeatable || attempt >= 3 || ![502, 503, 504].includes(response.status)) {
+          throw new Error(data?.error || `Library import failed (${response.status}).`);
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
+    }
+  };
+
+  /** Runs batch after batch until every discovered page is read, or Stop is pressed. */
   const submitImport = async (action: "start" | "process" | "retry_failed" | "discover_more") => {
     setImporting(true);
+    setStopping(false);
+    stopRef.current = false;
     setError(null);
     setMessage(null);
+    const totals = { added: 0, duplicates: 0, failed: 0, imageFailures: 0 };
+    const counts = () =>
+      `added ${totals.added}, duplicates ${totals.duplicates}, failed ${totals.failed}` +
+      (totals.imageFailures ? `, images unavailable ${totals.imageFailures}` : "");
     try {
-      const response = await fetch("/api/library/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(action === "start" ? { action, url } : { action, runId: run?.id }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "Library import failed.");
-      setRun(data.run);
-      sessionStorage.setItem(LIBRARY_RUN_KEY, data.run.id);
-      const batch = data.batch;
-      setMessage(
-        `Discovered ${data.run.discovered}; processed ${batch.added + batch.duplicates + batch.failed} this batch; added ${batch.added}, duplicates ${batch.duplicates}, failed ${batch.failed}.` +
-        (batch.imageFailures ? ` Images unavailable for ${batch.imageFailures} product(s).` : ""),
-      );
-      if (action === "start") setUrl("");
-      await refreshProducts();
+      let step = action;
+      let runId = run?.id;
+      let discovered = run?.discovered ?? 0;
+      for (;;) {
+        const data = await requestImport(step === "start" ? { action: step, url } : { action: step, runId }, step !== "start");
+        const current: ImportRun = data.run;
+        totals.added += data.batch.added;
+        totals.duplicates += data.batch.duplicates;
+        totals.failed += data.batch.failed;
+        totals.imageFailures += data.batch.imageFailures ?? 0;
+        setRun(current);
+        sessionStorage.setItem(LIBRARY_RUN_KEY, current.id);
+        if (step === "start") setUrl("");
+        setMessage(`Extracting ${current.brandName ?? "products"}: ${current.processed} of ${current.discovered} pages read; ${counts()}. Keep this page open.`);
+        await refreshProducts().catch(() => {});
+        const nothingNew = step === "discover_more" && current.discovered <= discovered;
+        discovered = current.discovered;
+        runId = current.id;
+        const more = current.hasMore
+          ? "process"
+          : current.discoveryTruncated && current.discovered < MAX_DISCOVERED_PRODUCTS && !nothingNew
+            ? "discover_more"
+            : null;
+        if (!more || stopRef.current) {
+          const noMore = nothingNew ? " No further product pages were found from this link; for more, paste a category page link." : "";
+          setMessage(`${more ? "Stopped" : "Finished"}: ${current.processed} of ${current.discovered} pages read; ${counts()}.${noMore}`);
+          break;
+        }
+        step = more;
+      }
     } catch (cause) {
-      setError((cause as Error).message);
+      setError(`${(cause as Error).message} Products saved so far are kept.`);
     } finally {
       setImporting(false);
+      setStopping(false);
     }
   };
 
@@ -364,7 +424,7 @@ export function LibraryView({ returnProjectId }: { returnProjectId: string | nul
                   required
                 />
                 <button disabled={importing} className="rounded-lg bg-accent px-5 py-2 text-xs font-semibold text-accent-foreground transition-colors hover:bg-accent-hover disabled:opacity-50">
-                  {importing ? "Discovering…" : "Add to Library"}
+                  {importing ? "Extracting…" : "Add to Library"}
                 </button>
               </form>
             </div>
@@ -428,12 +488,22 @@ export function LibraryView({ returnProjectId }: { returnProjectId: string | nul
             </div>
           </section>
 
-          {run && (run.hasMore || run.discoveryTruncated || run.failedUrlCount > 0) && (
+          {run && (importing || run.hasMore || run.discoveryTruncated || run.failedUrlCount > 0) && (
             <div className="mx-6 mb-5 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 sm:mx-8 xl:mx-10">
               <p className="mr-auto text-sm text-muted">
                 {run.brandName}: {run.discovered} discovered, {run.processed} processed, {run.added} added, {run.duplicates} duplicates, {run.failed} failed.
               </p>
-              {(run.hasMore || (run.discoveryTruncated && run.discovered < MAX_DISCOVERED_PRODUCTS) || run.failedUrlCount > 0) && (
+              {importing && (
+                <button
+                  type="button"
+                  onClick={() => { stopRef.current = true; setStopping(true); }}
+                  disabled={stopping}
+                  className="rounded-lg border border-border px-4 py-2 text-xs text-foreground disabled:opacity-50"
+                >
+                  {stopping ? "Stopping after this batch…" : "Stop"}
+                </button>
+              )}
+              {!importing && (run.hasMore || (run.discoveryTruncated && run.discovered < MAX_DISCOVERED_PRODUCTS) || run.failedUrlCount > 0) && (
                 <button onClick={continueRun} disabled={importing} className="rounded-lg border border-accent px-4 py-2 text-xs text-accent hover:bg-accent/10 disabled:opacity-50">
                   {importing ? "Working…" : run.hasMore ? "Continue extraction" : run.discoveryTruncated && run.discovered < MAX_DISCOVERED_PRODUCTS ? "Discover more products" : "Retry failed products"}
                 </button>
@@ -442,7 +512,7 @@ export function LibraryView({ returnProjectId }: { returnProjectId: string | nul
           )}
           {error && <p className="mx-6 mb-4 text-sm text-danger sm:mx-8 xl:mx-10" role="alert">{error}</p>}
           {message && <p className="mx-6 mb-4 text-sm text-muted sm:mx-8 xl:mx-10" role="status">{message}</p>}
-          {run?.discoveryTruncated && !run.hasMore && (
+          {!importing && run?.discoveryTruncated && !run.hasMore && (
             <p className="mx-6 mb-4 text-xs text-muted sm:mx-8 xl:mx-10">
               {run.discovered >= MAX_DISCOVERED_PRODUCTS
                 ? "The 5,000-product safety limit is reached. Start another import from a specific category to continue safely."

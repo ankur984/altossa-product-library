@@ -428,9 +428,6 @@ export async function continueLibraryDiscovery(runId: string): Promise<LibraryRu
   );
   const seen = new Set(run.product_urls);
   const nextUrls = crawl.productUrls.filter((url) => !seen.has(url));
-  if (nextUrls.length === 0 && crawl.stats.truncated) {
-    throw new Error("The site returned the same catalogue pages. Try a more specific category URL or retry later.");
-  }
 
   const { data: updated, error: updateError } = await supabase
     .from("library_import_runs")
@@ -440,8 +437,9 @@ export async function continueLibraryDiscovery(runId: string): Promise<LibraryRu
         run.product_category_hints,
         crawl.categoryHintsByProduct,
       ),
-      discovery_truncated: crawl.stats.truncated,
-      status: "ready",
+      // A pass that adds nothing ends discovery, so it is not offered again and again.
+      discovery_truncated: nextUrls.length > 0 && crawl.stats.truncated,
+      status: nextUrls.length > 0 ? "ready" : "complete",
       updated_at: new Date().toISOString(),
     })
     .eq("id", runId)

@@ -75,10 +75,25 @@ export async function POST(req: NextRequest, { params }: Params) {
 
   try {
     const supabase = getSupabaseAdmin();
-    if (!(await ensureProject(projectId))) return NextResponse.json({ error: "Project not found." }, { status: 404 });
+    const projectFound = ensureProject(projectId);
+    projectFound.catch(() => undefined);
     const productIds = selections.filter((item) => item.type === "product").map((item) => item.id);
     const catalogueIds = selections.filter((item) => item.type === "catalogue_product").map((item) => item.id);
     const inspirationIds = selections.filter((item) => item.type === "inspiration").map((item) => item.id);
+
+    // Everything is read at once; nothing is written until the checks below pass.
+    const details = Promise.all([
+      productIds.length
+        ? supabase.from("products")
+            .select("id, name, description, materials, dimensions, price_text, source_url, brand:brands(name), category:categories(name), images:product_images(original_url, public_url, is_primary, status)")
+            .in("id", productIds)
+        : Promise.resolve({ data: [], error: null }),
+      inspirationIds.length
+        ? supabase.from("inspirations")
+            .select("id, title, description, caption, platform, source_url, image_original_url, image_public_url, image_status, tags")
+            .in("id", inspirationIds)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
 
     const [productMembership, catalogueProducts, inspirationMembership] = await Promise.all([
       productIds.length
@@ -94,6 +109,7 @@ export async function POST(req: NextRequest, { params }: Params) {
         ? supabase.from("project_inspirations").select("inspiration_id").eq("project_id", projectId).in("inspiration_id", inspirationIds)
         : Promise.resolve({ data: [], error: null }),
     ]);
+    if (!(await projectFound)) return NextResponse.json({ error: "Project not found." }, { status: 404 });
     for (const result of [productMembership, catalogueProducts, inspirationMembership]) {
       if (result.error) throw new Error(result.error.message);
     }
@@ -107,18 +123,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       return NextResponse.json({ error: "One or more references are not in this project." }, { status: 409 });
     }
 
-    const [products, inspirations] = await Promise.all([
-      productIds.length
-        ? supabase.from("products")
-            .select("id, name, description, materials, dimensions, price_text, source_url, brand:brands(name), category:categories(name), images:product_images(original_url, public_url, is_primary, status)")
-            .in("id", productIds)
-        : Promise.resolve({ data: [], error: null }),
-      inspirationIds.length
-        ? supabase.from("inspirations")
-            .select("id, title, description, caption, platform, source_url, image_original_url, image_public_url, image_status, tags")
-            .in("id", inspirationIds)
-        : Promise.resolve({ data: [], error: null }),
-    ]);
+    const [products, inspirations] = await details;
     if (products.error) throw new Error(products.error.message);
     if (inspirations.error) throw new Error(inspirations.error.message);
     if ((products.data ?? []).length !== productIds.length || (inspirations.data ?? []).length !== inspirationIds.length) {
@@ -252,19 +257,22 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
   try {
     const supabase = getSupabaseAdmin();
-    if (!(await ensureProject(projectId))) return NextResponse.json({ error: "Project not found." }, { status: 404 });
     const existing = await supabase.from("project_presentation_items").select("id").eq("project_id", projectId);
     if (existing.error) throw new Error(existing.error.message);
     const allowed = new Set((existing.data ?? []).map((item) => item.id));
     if (body.items.some((item: { id: string }) => !allowed.has(item.id))) {
       return NextResponse.json({ error: "One or more presentation items do not belong to this project." }, { status: 409 });
     }
-    for (const item of body.items) {
-      const { error } = await supabase.from("project_presentation_items")
-        .update({ sort_order: item.sort_order, section_order: item.section_order })
-        .eq("id", item.id)
-        .eq("project_id", projectId);
-      if (error) throw new Error(error.message);
+    const order = body.items as { id: string; sort_order: number; section_order: number }[];
+    for (let offset = 0; offset < order.length; offset += 25) {
+      const results = await Promise.all(order.slice(offset, offset + 25).map((item) =>
+        supabase.from("project_presentation_items")
+          .update({ sort_order: item.sort_order, section_order: item.section_order })
+          .eq("id", item.id)
+          .eq("project_id", projectId),
+      ));
+      const failed = results.find((result) => result.error);
+      if (failed?.error) throw new Error(failed.error.message);
     }
     return NextResponse.json({ ok: true });
   } catch (error) {

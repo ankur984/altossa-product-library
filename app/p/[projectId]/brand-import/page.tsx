@@ -1121,7 +1121,7 @@ export default function BrandImportPage() {
     if (!activeBrandId || !activeBrand || deleting) return;
     const brandId = activeBrandId;
     const brandName = activeBrand.name;
-    if (!window.confirm(`Permanently delete all ${brandName} catalogue products from Brand Import and the Global Library? Products already copied into projects will remain.`)) return;
+    if (!window.confirm(`Permanently delete all ${brandName} catalogue products from Brand Import and the Global Library? The brand is also removed if nothing else uses it. Products already copied into projects will remain.`)) return;
     setDeleting(true);
     setDeleteError("");
     setDeleteMessage("");
@@ -1152,7 +1152,8 @@ export default function BrandImportPage() {
         } catch {}
         setProgress((current) => ({ ...current, runId: null, hasMore: false, message: "Catalogue deleted." }));
       }
-      setDeleteMessage(`Deleted ${data.deleted} ${deletedBrandName} product(s).${data.imageCleanupWarning ? ` ${data.imageCleanupWarning}` : ""}`);
+      bumpCatalog();
+      setDeleteMessage(`Deleted ${data.deleted} ${deletedBrandName} product(s).${data.brandRemoved ? " The brand was removed." : " The brand stays because other products use it."}${data.imageCleanupWarning ? ` ${data.imageCleanupWarning}` : ""}`);
     } catch (error) {
       setDeleteError(error instanceof Error ? error.message : String(error));
     } finally {

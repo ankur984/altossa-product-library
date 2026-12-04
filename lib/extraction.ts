@@ -1,6 +1,8 @@
 import { generateObject } from "ai";
 import { z } from "zod";
 import { withGroqRetry } from "@/lib/groq/client";
+import { splitDesignerCredit } from "@/lib/designerCredit";
+import { isProductPageUrl } from "@/lib/bulk/discoverLinks";
 import { config } from "@/lib/config";
 import { tavilyExtract } from "@/lib/tavily";
 import { tokensFrom } from "@/lib/textTokens";
@@ -307,7 +309,7 @@ function identityAttributesFor(
 function productFromOgOrTitle(
   signals: PageSignals,
   finalUrl: string
-): { name: string; description: string | null; categoryHint: string; categoryHintSource: "source" | "inferred" } | null {
+): { name: string; designerName: string | null; description: string | null; categoryHint: string; categoryHintSource: "source" | "inferred" } | null {
   if (signals.ogImages.length === 0 && signals.galleryImages.length === 0) return null;
   const title = signals.title;
   if (!title) return null;
@@ -353,8 +355,10 @@ function productFromOgOrTitle(
     name,
     [description, finalUrl],
   );
+  const credit = splitDesignerCredit(name);
   return {
-    name,
+    name: credit.name,
+    designerName: credit.designer,
     description,
     categoryHint,
     categoryHintSource: sourceCategory || routeCategory ? "source" : "inferred",
@@ -517,7 +521,7 @@ export async function extractProductFromUrl(
       const brandName =
         signals.byline.brandName ??
         siteIdentityFallback(signals.title, fromOg.name, orgNames);
-      const designerName = signals.byline.designerName ?? null;
+      const designerName = signals.byline.designerName ?? fromOg.designerName;
       const nameHints = Array.from(new Set([...buildNameHints(signals.title, finalUrl), ...tokensFrom(fromOg.name)]));
       const brandTokens = brandName ? tokensFrom(brandName) : host ? tokensFrom(host) : [];
       const ranked = rankImageCandidates(
@@ -591,7 +595,12 @@ export async function extractProductFromUrl(
   );
 
   if (!object.name.trim()) {
-    throw new Error("Couldn't identify a specific product from that page's content.");
+    // Some sites mark product pages as listings, and the model then declines to name one.
+    const titled = signals && isProductPageUrl(finalUrl) ? productFromOgOrTitle(signals, finalUrl) : null;
+    if (!titled) throw new Error("Couldn't identify a specific product from that page's content.");
+    object.name = titled.name;
+    object.designerName ??= titled.designerName;
+    object.description ??= titled.description;
   }
 
   const host = hostOf(finalUrl);
