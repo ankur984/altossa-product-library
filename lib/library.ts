@@ -297,7 +297,8 @@ async function saveLibraryProduct(
 
   const brandName = fallbackBrand || extracted.brandName?.trim() || brandNameFromUrl(url);
   const categoryHint = savedCategory(
-    resolveProductCategoryHint(url, extracted.categoryHint, collectionHints, extracted.name),
+    resolveProductCategoryHint(url, extracted.categoryHint, collectionHints, extracted.name) ??
+      (extracted.categoryHint ? { slug: extracted.categoryHint, name: extracted.categoryHint } : null),
     extracted.name,
     url,
   );
@@ -310,7 +311,7 @@ async function saveLibraryProduct(
     brand_name: brandName,
     designer_name: extracted.designerName,
     name: extracted.name,
-    category_name: categoryHint?.name ?? extracted.categoryHint,
+    category_name: categoryHint?.name ?? null,
     source_url: url,
     canonical_url: canonicalUrl,
     alternate_urls: extracted.alternateUrls,
@@ -365,7 +366,7 @@ async function saveLibraryProduct(
     images: extracted.imageUrls,
     primary_image_url: extracted.imageUrls[0] ?? null,
     category_id: categoryId,
-    category_name: categoryHint?.name ?? extracted.categoryHint,
+    category_name: categoryHint?.name ?? null,
     image_status: extracted.imageUrls.length > 0 ? "pending" : "missing",
   };
   const { data: saved, error: saveError } = await supabase
