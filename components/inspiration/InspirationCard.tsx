@@ -39,7 +39,7 @@ export function InspirationCard({
     <div className="group relative min-w-0">
       <button
         onClick={() => onOpen(item)}
-        className={`flex w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-surface text-left transition-all ${
+        className={`card flex h-full w-full min-w-0 flex-col overflow-hidden rounded-lg border bg-surface text-left transition-all ${
           selected ? "border-accent" : "border-border hover:border-accent/40"
         }`}
       >
@@ -65,7 +65,7 @@ export function InspirationCard({
             </span>
           )}
         </div>
-        <div className="flex flex-1 flex-col gap-1 border-t border-border p-3.5">
+        <div className="card-body flex flex-1 flex-col gap-1 p-3.5">
           <p className="line-clamp-2 font-semibold text-[15px] leading-snug text-foreground">
             {item.title ?? "Untitled inspiration"}
           </p>

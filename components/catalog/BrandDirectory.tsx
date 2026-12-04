@@ -55,11 +55,11 @@ export function BrandDirectory() {
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {list.map((b) => (
-            <div key={b.id} className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:border-accent/50">
-              <Link href={`/p/${projectId}/brands/${b.id}`} aria-label={`Open ${b.name}`} className="block border-b border-border">
+            <div key={b.id} className="card flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface">
+              <Link href={`/p/${projectId}/brands/${b.id}`} aria-label={`Open ${b.name}`} className="block">
                 <SitePreview url={b.preview_url} fallbackSrc={b.cover_image} alt={b.name} />
               </Link>
-              <div className="flex flex-1 flex-col gap-2 p-4">
+              <div className="card-body flex flex-1 flex-col gap-2 p-4">
               <Link href={`/p/${projectId}/brands/${b.id}`} className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
                 <p className="font-semibold text-base text-foreground">{b.name}</p>

@@ -114,7 +114,7 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="app-canvas flex h-screen flex-col">
-      <header className="flex flex-shrink-0 items-center justify-between border-b border-border bg-header px-6 py-3">
+      <header className="app-bar flex flex-shrink-0 items-center justify-between border-b border-border bg-header px-6 py-3">
         <div className="flex min-w-0 flex-1 items-center gap-5">
           <div className="flex shrink-0 items-center gap-3">
             <Link href={`/p/${projectId}`} aria-label="Altossa Product Library home" className="shrink-0">

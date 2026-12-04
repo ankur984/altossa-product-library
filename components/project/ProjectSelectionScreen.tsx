@@ -147,7 +147,7 @@ export function ProjectSelectionScreen() {
 
   return (
     <div className="app-canvas min-h-screen">
-      <header className="border-b border-border/80 bg-header/80">
+      <header className="app-bar border-b border-border/80 bg-header/80">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-5 px-6 py-4 sm:px-10">
           <div className="flex items-center gap-5">
             <BrandLogo size="large" />

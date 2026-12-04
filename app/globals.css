@@ -3,15 +3,15 @@
 /* Light theme only. */
 :root {
   color-scheme: light;
-  --background: #f7f8fa;
+  --background: #e7ebf2;
   --surface: #ffffff;
-  --surface-raised: #f1f3f6;
+  --surface-raised: #f3f5f9;
   --header: #ffffff;
-  --chat-panel: #fbfbfc;
+  --chat-panel: #ffffff;
   --foreground: #17191e;
-  --muted: #5f6672;
-  --border: #e4e7ec;
-  --border-strong: #cbd1da;
+  --muted: #4a5364;
+  --border: #cbd3e1;
+  --border-strong: #a9b4c6;
   --accent: #24467a;
   --accent-hover: #1a355f;
   --accent-foreground: #ffffff;
@@ -157,4 +157,57 @@ textarea::placeholder {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
+}
+
+/* Navy top bar: the same utility classes, with colours that read on a dark bar. */
+header.app-bar {
+  --foreground: #ffffff;
+  --muted: #c5d0e6;
+  --border: rgb(255 255 255 / 0.24);
+  --accent: #ffffff;
+  --accent-hover: #ffffff;
+  --accent-foreground: #1b3158;
+  --surface: rgb(255 255 255 / 0.1);
+  --surface-raised: rgb(255 255 255 / 0.18);
+  background-color: #1b3158;
+  color: var(--foreground);
+}
+
+/* Chat sits on white, so replies and cards are tinted to stand apart. */
+aside.bg-chat-panel {
+  --surface: #edf1f8;
+  --background: #ffffff;
+  box-shadow: 2px 0 12px rgb(16 24 40 / 0.07);
+  z-index: 1;
+}
+
+/* Outline buttons and filters on the grey canvas get a white face. */
+main button.border:not([class*="bg-"]) {
+  background-color: var(--surface);
+}
+
+.card {
+  box-shadow: 0 1px 2px rgb(16 24 40 / 0.1), 0 6px 16px rgb(16 24 40 / 0.08);
+  transition: box-shadow 180ms ease, border-color 180ms ease, transform 180ms ease;
+}
+
+.card:hover {
+  border-color: var(--accent);
+  box-shadow: 0 2px 4px rgb(16 24 40 / 0.1), 0 14px 28px rgb(16 24 40 / 0.14);
+  transform: translateY(-2px);
+}
+
+/* The text under a picture has its own band, so a white web page does not run into it. */
+.card-body {
+  border-top: 1px solid var(--border);
+  background-color: var(--surface-raised);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    transition: none;
+  }
+  .card:hover {
+    transform: none;
+  }
 }

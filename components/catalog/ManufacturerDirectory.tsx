@@ -107,12 +107,12 @@ export function ManufacturerDirectory() {
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {list.map((item) => (
-            <article key={item.id} className={`relative flex min-w-0 flex-col overflow-hidden rounded-lg border bg-surface transition-colors ${selectedIds.has(item.id) ? "border-accent" : "border-border hover:border-accent/40"}`}>
+            <article key={item.id} className={`card relative flex min-w-0 flex-col overflow-hidden rounded-lg border bg-surface transition-colors ${selectedIds.has(item.id) ? "border-accent" : "border-border hover:border-accent/40"}`}>
               <a href={item.source_url} target="_blank" rel="noopener noreferrer" className="flex flex-1 flex-col">
-                <div className="border-b border-border">
+                <div>
                   <SitePreview url={item.source_url} fallbackSrc={item.image_status === "stored" ? item.image_public_url : item.image_original_url} alt={item.title ?? hostOf(item.source_url)} />
                 </div>
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5 p-4">
+                <div className="card-body flex min-w-0 flex-1 flex-col gap-0.5 p-4">
                   <div className="flex items-start justify-between gap-2">
                     <p className="line-clamp-1 font-semibold text-[15px] text-foreground">{item.title ?? hostOf(item.source_url)}</p>
                     <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[10px] text-muted">{kindFor(item)}</span>
