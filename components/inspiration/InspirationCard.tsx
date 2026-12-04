@@ -2,6 +2,8 @@
 
 import type { Inspiration } from "@/lib/types";
 import { SmartImage } from "@/components/common/SmartImage";
+import { SitePreview } from "@/components/common/SitePreview";
+import { prefersOwnImage } from "@/lib/sitePreview";
 
 const PLATFORM_LABEL: Record<string, string> = {
   pinterest: "Pinterest",
@@ -41,13 +43,19 @@ export function InspirationCard({
           selected ? "border-accent" : "border-border hover:border-accent/40"
         }`}
       >
-        <div className="relative h-56 w-full overflow-hidden bg-background sm:h-64">
-          <SmartImage
-            src={img}
-            alt={item.title ?? "Inspiration"}
-            className="object-contain p-3 transition-transform duration-300 group-hover:scale-[1.04]"
-            fallback={missingFallback}
-          />
+        <div className="relative w-full overflow-hidden bg-background">
+          {prefersOwnImage(item.source_url) ? (
+            <div className="relative aspect-[16/10] w-full">
+              <SmartImage
+                src={img}
+                alt={item.title ?? "Inspiration"}
+                className="object-contain p-2"
+                fallback={missingFallback}
+              />
+            </div>
+          ) : (
+            <SitePreview url={item.source_url} fallbackSrc={img} alt={item.title ?? "Inspiration"} />
+          )}
           <span className="absolute left-2 top-2 rounded-full border border-border bg-surface/90 px-2 py-0.5 text-[10px] text-muted">
             {PLATFORM_LABEL[item.platform] ?? item.platform}
           </span>

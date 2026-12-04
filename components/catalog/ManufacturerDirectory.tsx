@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { fetchInspirations } from "@/lib/client/api";
 import type { Inspiration } from "@/lib/types";
-import { SmartImage } from "@/components/common/SmartImage";
+import { SitePreview } from "@/components/common/SitePreview";
 import { useChat } from "@/components/chat/ChatContext";
 import { useProject } from "@/components/project/ProjectContext";
 import { useCachedList } from "@/components/project/CatalogCacheContext";
@@ -32,12 +32,6 @@ function hostOf(url: string): string {
     return url;
   }
 }
-
-const missingFallback = (
-  <div className="flex h-full w-full items-center justify-center text-muted">
-    <span className="text-xl">-</span>
-  </div>
-);
 
 export function ManufacturerDirectory() {
   const { projectId } = useProject();
@@ -105,20 +99,20 @@ export function ManufacturerDirectory() {
       </header>
 
       {loading && !items ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {Array.from({ length: 6 }).map((_, index) => <div key={index} className="h-28 animate-pulse rounded-lg bg-surface" />)}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 6 }).map((_, index) => <div key={index} className="h-64 animate-pulse rounded-lg bg-surface" />)}
         </div>
       ) : list.length === 0 ? (
         <p className="py-16 text-center text-sm text-muted">No manufacturers, artisans, or galleries saved yet - bulk-import a directory or profile link in chat and it will appear here.</p>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {list.map((item) => (
-            <article key={item.id} className={`relative rounded-lg border bg-surface p-4 transition-colors ${selectedIds.has(item.id) ? "border-accent" : "border-border hover:border-accent/40"}`}>
-              <a href={item.source_url} target="_blank" rel="noopener noreferrer" className="flex gap-3 pr-8">
-                <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-background">
-                  <SmartImage src={item.image_status === "stored" ? item.image_public_url : item.image_original_url} alt={item.title ?? "Manufacturer"} className="object-cover" fallback={missingFallback} />
+            <article key={item.id} className={`relative flex min-w-0 flex-col overflow-hidden rounded-lg border bg-surface transition-colors ${selectedIds.has(item.id) ? "border-accent" : "border-border hover:border-accent/40"}`}>
+              <a href={item.source_url} target="_blank" rel="noopener noreferrer" className="flex flex-1 flex-col">
+                <div className="border-b border-border">
+                  <SitePreview url={item.source_url} fallbackSrc={item.image_status === "stored" ? item.image_public_url : item.image_original_url} alt={item.title ?? hostOf(item.source_url)} />
                 </div>
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5 p-4">
                   <div className="flex items-start justify-between gap-2">
                     <p className="line-clamp-1 font-semibold text-[15px] text-foreground">{item.title ?? hostOf(item.source_url)}</p>
                     <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[10px] text-muted">{kindFor(item)}</span>

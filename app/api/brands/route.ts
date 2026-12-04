@@ -3,6 +3,8 @@ import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { slugify } from "@/lib/slug";
 import { logActivity } from "@/lib/products";
 import { missingProjectIdResponse } from "@/lib/http";
+import { getProductImageUrl } from "@/lib/productImages";
+import type { ProductImage } from "@/lib/types";
 
 export async function GET(req: NextRequest) {
   const supabase = getSupabaseAdmin();
@@ -16,7 +18,28 @@ export async function GET(req: NextRequest) {
 
   const { data, error } = await query;
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ brands: data });
+  // Each card previews the brand's website, or else one of its products.
+  const { data: rows } = await supabase
+    .from("project_products")
+    .select("product:products(brand_id, source_url, images:product_images(*))")
+    .eq("project_id", projectId);
+  const samples = new Map<string, { sourceUrl: string | null; image: string | null }>();
+  for (const row of rows ?? []) {
+    const product = (Array.isArray(row.product) ? row.product[0] : row.product) as
+      | { brand_id: string | null; source_url: string | null; images: ProductImage[] | null }
+      | null;
+    if (!product?.brand_id) continue;
+    const sample = samples.get(product.brand_id) ?? { sourceUrl: null, image: null };
+    sample.sourceUrl ??= product.source_url;
+    sample.image ??= getProductImageUrl(product.images);
+    samples.set(product.brand_id, sample);
+  }
+  const brands = ((data ?? []) as { id: string; website_url: string | null }[]).map((brand) => ({
+    ...brand,
+    preview_url: brand.website_url || samples.get(brand.id)?.sourceUrl || null,
+    cover_image: samples.get(brand.id)?.image ?? null,
+  }));
+  return NextResponse.json({ brands });
 }
 
 export async function POST(req: NextRequest) {

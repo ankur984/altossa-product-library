@@ -7,6 +7,7 @@ import { useChat } from "@/components/chat/ChatContext";
 import { useProject } from "@/components/project/ProjectContext";
 import { useCachedList } from "@/components/project/CatalogCacheContext";
 import { BrandActions } from "@/components/catalog/BrandActions";
+import { SitePreview } from "@/components/common/SitePreview";
 
 export function BrandDirectory() {
   const { projectId } = useProject();
@@ -42,9 +43,9 @@ export function BrandDirectory() {
       </div>
 
       {loading && !brands ? (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="h-20 animate-pulse rounded-lg bg-surface" />
+            <div key={i} className="h-64 animate-pulse rounded-lg bg-surface" />
           ))}
         </div>
       ) : list.length === 0 ? (
@@ -52,9 +53,13 @@ export function BrandDirectory() {
           No brands yet - add a product from a URL in chat and its brand will appear here.
         </p>
       ) : (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {list.map((b) => (
-            <div key={b.id} className="flex flex-col gap-1 rounded-lg border border-border bg-surface p-4 transition-colors hover:border-accent/50">
+            <div key={b.id} className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-surface transition-colors hover:border-accent/50">
+              <Link href={`/p/${projectId}/brands/${b.id}`} aria-label={`Open ${b.name}`} className="block border-b border-border">
+                <SitePreview url={b.preview_url} fallbackSrc={b.cover_image} alt={b.name} />
+              </Link>
+              <div className="flex flex-1 flex-col gap-2 p-4">
               <Link href={`/p/${projectId}/brands/${b.id}`} className="flex flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
                 <p className="font-semibold text-base text-foreground">{b.name}</p>
@@ -70,6 +75,7 @@ export function BrandDirectory() {
               </p>
               </Link>
               <BrandActions brand={b} owned={b.is_owner !== false} productCount={b.product_count} />
+              </div>
             </div>
           ))}
         </div>

@@ -80,7 +80,7 @@ export function fetchBrands(projectId: string, q?: string) {
   const params = new URLSearchParams({ projectId });
   if (q) params.set("q", q);
   return fetch(`/api/brands?${params.toString()}`).then((r) =>
-    json<{ brands: (Brand & { product_count: number; is_owner: boolean })[] }>(r)
+    json<{ brands: (Brand & { product_count: number; is_owner: boolean; preview_url?: string | null; cover_image?: string | null })[] }>(r)
   );
 }
 
