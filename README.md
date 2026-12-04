@@ -148,8 +148,8 @@ is explained in that file. **Never commit `.env.local`.**
 
 Required: `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
 `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `GROQ_API_KEY_1`. Recommended:
-`TAVILY_API_KEY`. Hosted deployments also need `APPROVAL_SECRET` and
-`CRON_SECRET`.
+`TAVILY_API_KEY`. Hosted deployments also need `APP_PASSWORD`,
+`APPROVAL_SECRET` and `CRON_SECRET`.
 
 Brand discovery first uses static HTML and sitemaps, then renders incomplete
 catalogue listings in Chromium. Local runs can use an installed Chrome/Edge
@@ -199,6 +199,7 @@ preset are auto-detected.
 
 ## Access
 
-The app has no sign-in. Anyone who can open a deployment can read and change its
-data, so protect it (for example with Vercel Deployment Protection) before
-adding real project information.
+Set `APP_PASSWORD` to require a shared password for every page and API route.
+A sign-in lasts 30 days; changing the password signs everyone out. On Vercel the
+app stays closed until the variable is set. There are no individual user
+accounts. Use a long password that is hard to guess.
