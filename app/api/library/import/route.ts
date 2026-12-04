@@ -1,14 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
+import { start } from "workflow/api";
 import {
-  continueLibraryDiscovery,
+  claimLibraryRun,
+  createLibraryRun,
+  failLibraryRun,
   getLibraryRun,
-  processLibraryBatch,
-  startLibraryImport,
+  listLibraryRuns,
+  requestLibraryStop,
+  type LibraryRun,
 } from "@/lib/library";
+import { isJobActive, type LibraryJob } from "@/lib/libraryJob";
+import { libraryImportWorkflow } from "@/workflows/libraryImport";
 
-export const maxDuration = 300;
-
-function runSummary(run: Awaited<ReturnType<typeof getLibraryRun>>) {
+function runSummary(run: LibraryRun) {
+  const active = isJobActive(run);
   return {
     id: run.id,
     sourceUrl: run.source_url,
@@ -21,17 +26,29 @@ function runSummary(run: Awaited<ReturnType<typeof getLibraryRun>>) {
     failedUrlCount: run.failed_urls.length,
     discoveryTruncated: run.discovery_truncated,
     hasMore: run.next_index < run.product_urls.length,
-    status: run.status,
+    active,
+    stopping: active && run.control_state === "stop_requested",
+    stopped: run.control_state === "stopped",
+    error: typeof run.failure_details.job === "string" ? run.failure_details.job : null,
   };
+}
+
+async function startJob(runId: string, job: LibraryJob) {
+  try {
+    await start(libraryImportWorkflow, [runId, job]);
+  } catch (error) {
+    await failLibraryRun(runId, "The background import could not be started.");
+    throw error;
+  }
 }
 
 export async function GET(req: NextRequest) {
   const runId = req.nextUrl.searchParams.get("runId");
-  if (!runId) return NextResponse.json({ error: "Missing runId" }, { status: 400 });
   try {
-    return NextResponse.json({ run: runSummary(await getLibraryRun(runId)) });
+    if (runId) return NextResponse.json({ run: runSummary(await getLibraryRun(runId)) });
+    return NextResponse.json({ runs: (await listLibraryRuns()).map(runSummary) });
   } catch (error) {
-    return NextResponse.json({ error: (error as Error).message }, { status: 404 });
+    return NextResponse.json({ error: (error as Error).message }, { status: runId ? 404 : 500 });
   }
 }
 
@@ -43,50 +60,22 @@ export async function POST(req: NextRequest) {
       if (typeof body?.url !== "string" || !body.url.trim()) {
         return NextResponse.json({ error: "Enter a brand website or product URL." }, { status: 400 });
       }
-      const run = await startLibraryImport(body.url.trim());
-      const batch = await processLibraryBatch(run.id);
-      return NextResponse.json({
-        run: runSummary(batch.run),
-        batch: {
-          added: batch.added,
-          duplicates: batch.duplicates,
-          failed: batch.failed,
-          imageFailures: batch.imageFailures,
-          hasMore: batch.hasMore,
-        },
-      });
+      const run = await createLibraryRun(body.url.trim());
+      await startJob(run.id, { action: "start" });
+      return NextResponse.json({ run: runSummary(run) });
     }
 
     if (typeof body?.runId !== "string") {
       return NextResponse.json({ error: "Missing import run ID." }, { status: 400 });
     }
-
-    if (action === "discover_more") {
-      await continueLibraryDiscovery(body.runId);
-      const batch = await processLibraryBatch(body.runId);
-      return NextResponse.json({
-        run: runSummary(batch.run),
-        batch: {
-          added: batch.added,
-          duplicates: batch.duplicates,
-          failed: batch.failed,
-          imageFailures: batch.imageFailures,
-          hasMore: batch.hasMore,
-        },
-      });
+    if (action === "stop") {
+      await requestLibraryStop(body.runId);
+    } else if (action === "process" || action === "retry_failed" || action === "discover_more") {
+      if (await claimLibraryRun(body.runId)) await startJob(body.runId, { action });
+    } else {
+      return NextResponse.json({ error: "Unknown import action." }, { status: 400 });
     }
-
-    const batch = await processLibraryBatch(body.runId, { retryFailed: action === "retry_failed" });
-    return NextResponse.json({
-      run: runSummary(batch.run),
-      batch: {
-        added: batch.added,
-        duplicates: batch.duplicates,
-        failed: batch.failed,
-        imageFailures: batch.imageFailures,
-        hasMore: batch.hasMore,
-      },
-    });
+    return NextResponse.json({ run: runSummary(await getLibraryRun(body.runId)) });
   } catch (error) {
     return NextResponse.json({ error: (error as Error).message }, { status: 500 });
   }

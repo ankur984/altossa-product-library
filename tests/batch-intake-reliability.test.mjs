@@ -55,7 +55,7 @@ const {
   isServerlessBatchIntakeRuntime,
 } = require("../lib/bulk/batchIntakeDiagnosticsFile.ts");
 const { collectGroqKeys } = require("../lib/config.ts");
-const { GroqKeyManager, groqRetryAfterMilliseconds } = require("../lib/groq/keyManager.ts");
+const { GroqKeyManager, classifyGroqError, groqRetryAfterMilliseconds } = require("../lib/groq/keyManager.ts");
 
 test("pause checkpoints safely, resume survives refresh, and stop is terminal", () => {
   assert.deepEqual(transitionBatchControl("processing", "pause", true), {
@@ -372,4 +372,11 @@ test("diagnostic errors redact bearer credentials and signed URLs", () => {
   );
   assert.doesNotMatch(cleaned, /abc123|token=secret/);
   assert.match(cleaned, /\[redacted\]/);
+});
+
+test("servers start at different keys and a malformed answer parks none", () => {
+  assert.equal(new GroqKeyManager(["a", "b", "c"], 4).acquire().key, "b");
+  const manager = new GroqKeyManager(["a"]);
+  manager.reportFailure(0, classifyGroqError(new Error("Failed to generate JSON. Please adjust your prompt.")));
+  assert.equal(manager.acquire().key, "a");
 });

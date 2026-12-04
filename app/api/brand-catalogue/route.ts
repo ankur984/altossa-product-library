@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { extractBrandCatalogue } from "@/lib/bulk/brandCatalogueService";
-import type { ExtractProgressEvent } from "@/lib/bulk/brandCatalogueService";
+import { start } from "workflow/api";
+import { claimBrandRun, createBrandRun, failBrandRun, listBrandRuns } from "@/lib/brandJob";
+import { brandImportWorkflow } from "@/workflows/brandImport";
+import { isJobActive, type LibraryJob } from "@/lib/libraryJob";
 import { getSupabaseAdmin } from "@/lib/supabase/server";
 import { deleteCatalogueProducts } from "@/lib/library";
 import { canonicalProductCategoryLabel } from "@/lib/categoryLabel";
@@ -11,6 +13,13 @@ export const maxDuration = 300;
 export async function GET(req: NextRequest) {
   const projectId = req.nextUrl.searchParams.get("projectId");
   if (!projectId) return NextResponse.json({ error: "Missing projectId" }, { status: 400 });
+  if (req.nextUrl.searchParams.get("jobs") === "true") {
+    try {
+      return NextResponse.json({ runs: await listBrandRuns(projectId) });
+    } catch (error) {
+      return NextResponse.json({ error: (error as Error).message }, { status: 500 });
+    }
+  }
 
   const supabase = getSupabaseAdmin();
   const brandId = req.nextUrl.searchParams.get("brandId");
@@ -199,43 +208,38 @@ export async function GET(req: NextRequest) {
   }
 }
 
+/** Starts an import, or continues one, as a background job. */
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
-  const brandUrl = body?.brandUrl as string | undefined;
-  const projectId = body?.projectId as string | undefined;
-  const runId = typeof body?.runId === "string" ? body.runId : undefined;
-  const retryFailed = body?.retryFailed === true;
-  if (!brandUrl) {
-    return NextResponse.json({ error: "Missing brandUrl" }, { status: 400 });
+  const brandUrl = typeof body?.brandUrl === "string" ? body.brandUrl.trim() : "";
+  const projectId = typeof body?.projectId === "string" ? body.projectId : "";
+  let runId = typeof body?.runId === "string" ? body.runId : "";
+  if (!projectId) return NextResponse.json({ error: "Missing projectId" }, { status: 400 });
+  if (!runId) {
+    if (!brandUrl) return NextResponse.json({ error: "Missing brandUrl" }, { status: 400 });
+    try {
+      if (!["http:", "https:"].includes(new URL(brandUrl).protocol)) throw new Error();
+    } catch {
+      return NextResponse.json({ error: "Enter a full website address, such as https://example.com" }, { status: 400 });
+    }
   }
-  if (!projectId) {
-    return NextResponse.json({ error: "Missing projectId" }, { status: 400 });
+  try {
+    let job: LibraryJob | null = { action: "start" };
+    if (runId) job = await claimBrandRun(projectId, runId, body.retryFailed === true);
+    else runId = (await createBrandRun(projectId, brandUrl)).id as string;
+    if (job) {
+      try {
+        await start(brandImportWorkflow, [projectId, runId, job]);
+      } catch (error) {
+        await failBrandRun(projectId, runId, "The background import could not be started.");
+        throw error;
+      }
+    }
+    const run = (await listBrandRuns(projectId)).find((item) => item.id === runId);
+    return NextResponse.json({ run: run ?? null, runId });
+  } catch (error) {
+    return NextResponse.json({ error: (error as Error).message }, { status: 500 });
   }
-  try { new URL(brandUrl); } catch {
-    return NextResponse.json({ error: "Invalid brandUrl" }, { status: 400 });
-  }
-
-  const encoder = new TextEncoder();
-  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
-  const writer = writable.getWriter();
-
-  const send = (event: ExtractProgressEvent) => {
-    const line = `data: ${JSON.stringify(event)}\n\n`;
-    writer.write(encoder.encode(line)).catch(() => {});
-  };
-
-  // Run extraction asynchronously - stream results back via SSE
-  extractBrandCatalogue(projectId, brandUrl, send, { runId, retryFailed }).finally(() => {
-    writer.close().catch(() => {});
-  });
-
-  return new NextResponse(readable, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      "X-Accel-Buffering": "no",
-    },
-  });
 }
 
 export async function DELETE(req: NextRequest) {
@@ -335,7 +339,7 @@ export async function PATCH(req: NextRequest) {
     const supabase = getSupabaseAdmin();
     const { data: run, error: runError } = await supabase
       .from("library_import_runs")
-      .select("id, source_url, brand_name, status, control_state, next_index, product_urls, retry_urls, retry_cursor")
+      .select("id, source_url, brand_name, status, control_state, updated_at, next_index, product_urls, retry_urls, retry_cursor")
       .eq("id", runId)
       .eq("project_id", projectId)
       .maybeSingle();
@@ -369,6 +373,12 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: "This brand import cannot be stopped in its current state." }, { status: 409 });
       }
       nextState = currentState === "paused" ? "stopped" : "stop_requested";
+    }
+
+    // With no job working there is nobody to act on a request, so apply it now.
+    if (!isJobActive(run as { control_state: string | null; updated_at: string })) {
+      if (nextState === "pause_requested") nextState = "paused";
+      if (nextState === "stop_requested") nextState = "stopped";
     }
 
     const { data: updated, error: updateError } = await supabase

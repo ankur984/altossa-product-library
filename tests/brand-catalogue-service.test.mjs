@@ -208,6 +208,7 @@ const mocks = new Map([
     categoryFromProductUrl: () => null,
     parseProductCategoryHints: (value) => value ?? {},
     resolveProductCategoryHint: () => null,
+    savedCategory: (hint) => hint,
   }],
 ]);
 

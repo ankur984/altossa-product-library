@@ -665,6 +665,36 @@ export function resolveProductCategoryHint(
   return normalizeFallbackCategory(trustedExtractedHint);
 }
 
+/**
+ * The category a product is stored under. Site labels arrive in several languages
+ * and spellings ("sofas", "Accessori", a collection name); one list is kept.
+ */
+export function savedCategory(
+  hint: ProductCategoryHint | null,
+  productName: string | null | undefined,
+  url?: string | null,
+): ProductCategoryHint | null {
+  const known = (value: string | null | undefined): ProductCategoryHint | null => {
+    const slug = slugifyCategoryLabel(value ?? "");
+    if (slug === "other" || !KNOWN_CATEGORY_SLUGS.has(slug)) return null;
+    const alias = COLLECTION_CATEGORY_ALIASES.find((category) => category.slug === slug);
+    return alias ? { slug: alias.slug, name: alias.name } : categoryHintFromSlug(slug);
+  };
+  // "Coffee Table Floor Lamp": the lamp is the product, the table is part of it.
+  if (/\b(?:floor|table|desk|wall|ceiling|pendant|bedside)[\s-]+lamps?\b/i.test(productName ?? "")) {
+    return categoryHintFromSlug("lighting");
+  }
+  const direct = known(hint?.slug) ?? known(hint?.name);
+  if (direct) return direct;
+  let page = "";
+  try { page = decodeURIComponent(new URL(url ?? "").pathname.split("/").filter(Boolean).at(-1) ?? ""); } catch {}
+  for (const text of [hint?.name, productName, page]) {
+    const found = categoryHintsFromEvidence(text)[0];
+    if (found && found.slug !== "other") return known(found.slug) ?? found;
+  }
+  return hint ? { slug: "other", name: "Other" } : null;
+}
+
 export function categoryFromProductUrl(url: string | null | undefined): CategorySlug | null {
   if (!url) return null;
 

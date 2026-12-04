@@ -2,6 +2,8 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import { withGroqRetry } from "@/lib/groq/client";
 import { splitDesignerCredit } from "@/lib/designerCredit";
+import { isListingPage, ListingPageError } from "@/lib/listingPage";
+import { productLinksIn } from "@/lib/listingProducts";
 import { isProductPageUrl } from "@/lib/bulk/discoverLinks";
 import { config } from "@/lib/config";
 import { tavilyExtract } from "@/lib/tavily";
@@ -417,6 +419,11 @@ export async function extractProductFromUrl(
     throw new Error(
       "Couldn't retrieve any readable content from that page - it may be unreachable, blocked, or require JavaScript rendering that isn't supported."
     );
+  }
+
+  if (signals) {
+    const links = productLinksIn(signals);
+    if (isListingPage(signals, links.length)) throw new ListingPageError(links);
   }
 
   // Fast path: schema.org JSON-LD already gives us a named product with at

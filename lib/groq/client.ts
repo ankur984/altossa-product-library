@@ -21,7 +21,8 @@ export async function withGroqRetry<T>(
   modelId: string = config.groq.textModel
 ): Promise<T> {
   const manager = getGroqKeyManager();
-  const attempts = Math.min(4, Math.max(2, manager.size() * 2));
+  const attempts = Math.min(6, Math.max(2, manager.size() * 2));
+  let malformed = 0;
   let lastErr: unknown;
 
   for (let i = 0; i < attempts; i++) {
@@ -37,9 +38,11 @@ export async function withGroqRetry<T>(
       const retryAfter = groqRetryAfterMilliseconds(err);
       manager.reportFailure(index, kind, retryAfter ?? undefined);
       if (kind === "other") throw err; // not a key problem - don't burn through keys
+      if (kind === "model_output" && ++malformed >= 3) throw err;
       if (i < attempts - 1 && (kind === "rate_limit" || kind === "transient")) {
         const backoff = Math.min(2_000, 250 * 2 ** i);
-        await delay(Math.min(5_000, Math.max(backoff, retryAfter ?? 0)));
+        // With several keys the next one is ready at once; waiting is only for a lone key.
+        await delay(manager.size() > 1 ? 250 : Math.min(5_000, Math.max(backoff, retryAfter ?? 0)));
       }
     }
   }

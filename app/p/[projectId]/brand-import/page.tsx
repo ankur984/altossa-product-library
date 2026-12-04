@@ -5,7 +5,8 @@ import { useProject } from "@/components/project/ProjectContext";
 import { useCatalogCache } from "@/components/project/CatalogCacheContext";
 import { useChat } from "@/components/chat/ChatContext";
 import { useProjectPresentation } from "@/components/project/ProjectPresentationContext";
-import type { CatalogueProduct, ExtractProgressEvent } from "@/lib/bulk/brandCatalogueService";
+import type { CatalogueProduct } from "@/lib/bulk/brandCatalogueService";
+import type { BrandRunSummary } from "@/lib/brandJob";
 import type { CatalogueReconciliationPreview } from "@/lib/bulk/catalogueReconciliation";
 import type { BrandCatalogueQaIssue, BrandCatalogueQaReport } from "@/lib/bulk/brandCatalogueQaCore";
 import { canonicalProductCategoryLabel } from "@/lib/categoryLabel";
@@ -211,7 +212,6 @@ export default function BrandImportPage() {
   const [categoryResult, setCategoryResult] = useState("");
   const categoryFilterRef = useRef<HTMLDivElement>(null);
   const categoryPickerRef = useRef<HTMLDivElement>(null);
-  const resumeInitializedRef = useRef(false);
   const [reconciliationOpen, setReconciliationOpen] = useState(false);
   const [reconciliationLoading, setReconciliationLoading] = useState(false);
   const [reconciliationApplying, setReconciliationApplying] = useState(false);
@@ -231,16 +231,7 @@ export default function BrandImportPage() {
   const [qaReviewOpen, setQaReviewOpen] = useState(false);
   const [qaSelectedIssueIds, setQaSelectedIssueIds] = useState<Set<string>>(new Set());
   const [qaApplying, setQaApplying] = useState(false);
-  const [resumeFlag, setResumeFlag] = useState(0);
-  const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
   const runIdRef = useRef<string | null>(null);
-  const retryModeRef = useRef(false);
-  const qaProductIdsRef = useRef<Set<string>>(new Set());
-  const qaQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const qaPendingJobsRef = useRef(0);
-  // Set to true when a "done+hasMore" event has already scheduled the next
-  // batch - prevents the stream-closure fallback from firing a duplicate resume.
-  const hasMorePendingRef = useRef(false);
   const pageLoadsRef = useRef(new Set<string>());
   const brandBucketsRef = useRef(brandBuckets);
   brandBucketsRef.current = brandBuckets;
@@ -252,58 +243,6 @@ export default function BrandImportPage() {
   archivedDuplicateTotalRef.current = archivedDuplicateTotal;
   const archivedDuplicateRequestRef = useRef<AbortController | null>(null);
   const archivedDuplicateRequestIdRef = useRef(0);
-
-  const enqueueQa = useCallback((runId: string, productIds: string[]) => {
-    const ids = [...new Set(productIds)];
-    if (ids.length === 0) return;
-    const batches = Array.from({ length: Math.ceil(ids.length / 50) }, (_, index) =>
-      ids.slice(index * 50, (index + 1) * 50),
-    );
-    qaPendingJobsRef.current++;
-    setQaBusy(true);
-    setQaError("");
-    const task = qaQueueRef.current
-      .catch(() => {})
-      .then(async () => {
-        for (const batch of batches) {
-          while (sessionStorage.getItem("brand-import-running") === projectId) {
-            await new Promise((resolve) => window.setTimeout(resolve, 750));
-          }
-          const response = await fetch("/api/brand-catalogue/qa", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "analyze", projectId, runId, productIds: batch }),
-          });
-          const data = await response.json().catch(() => null);
-          if (!response.ok || !data?.report) {
-            throw new Error(typeof data?.error === "string" ? data.error : "Catalogue QA could not finish.");
-          }
-          if (runIdRef.current === runId) {
-            setQaReport(data.report as BrandCatalogueQaReport);
-            setQaError(typeof data.report.error === "string" ? data.report.error : "");
-          }
-          const key = `brand-import-qa-product-ids:${projectId}:${runId}`;
-          try {
-            const stored = JSON.parse(sessionStorage.getItem(key) ?? "[]") as unknown;
-            if (Array.isArray(stored)) {
-              const remaining = stored.filter((id) => typeof id === "string" && !batch.includes(id));
-              if (remaining.length > 0) sessionStorage.setItem(key, JSON.stringify(remaining));
-              else sessionStorage.removeItem(key);
-            }
-          } catch {}
-        }
-      })
-      .catch((error: unknown) => {
-        if (runIdRef.current === runId) {
-          setQaError(error instanceof Error ? error.message : "Catalogue QA could not finish.");
-        }
-      })
-      .finally(() => {
-        qaPendingJobsRef.current = Math.max(0, qaPendingJobsRef.current - 1);
-        if (qaPendingJobsRef.current === 0) setQaBusy(false);
-      });
-    qaQueueRef.current = task;
-  }, [projectId]);
 
   const loadBrandProductPage = useCallback(async (
     brandId: string,
@@ -523,8 +462,6 @@ export default function BrandImportPage() {
   useEffect(() => {
     if (cache.isFresh(catalogueCacheKey)) return;
     let active = true;
-    // Load persisted data after mount; state updates happen when the request resolves.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     refreshBrandSummaries()
       .then((brands) => {
         if (!active) return;
@@ -597,344 +534,90 @@ export default function BrandImportPage() {
     return () => window.clearTimeout(timer);
   }, [activeBrandId, archivedDuplicateRefresh, brandBucketsLoaded, loadArchivedDuplicatePage]);
 
-  useEffect(() => {
-    if (resumeInitializedRef.current) return;
-    resumeInitializedRef.current = true;
-    const savedUrl = (() => { try { return sessionStorage.getItem("brand-import-url") ?? ""; } catch { return ""; } })();
-    const wasRunning = (() => { try { return sessionStorage.getItem("brand-import-running") === projectId; } catch { return false; } })();
-    const savedRunId = (() => { try { return sessionStorage.getItem("brand-import-run-id"); } catch { return null; } })();
-    const savedControlState = (() => { try { return sessionStorage.getItem("brand-import-control-state"); } catch { return null; } })();
-    retryModeRef.current = (() => {
-      try { return sessionStorage.getItem("brand-import-retry-mode") === "true"; } catch { return false; }
-    })();
-    if (savedRunId) {
-      runIdRef.current = savedRunId;
-    }
-    if (savedControlState === "paused" && savedRunId && savedUrl) {
-      /* eslint-disable react-hooks/set-state-in-effect -- restoring a saved paused import */
-      setProgress((current) => ({
-        ...current,
-        phase: "paused",
-        message: "Import paused. Resume when you are ready.",
-        hasMore: true,
-        runId: savedRunId,
-      }));
-      /* eslint-enable react-hooks/set-state-in-effect */
-    } else if (wasRunning && savedUrl) {
-      runIdRef.current = savedRunId;
-      setProgress((current) => ({ ...current, phase: "extracting", message: "Resuming interrupted extraction…" }));
-      setResumeFlag(1);
-    }
+  // The import runs on the server; this page only follows it.
+  const seenRef = useRef("");
+  const qaSeenRef = useRef("");
+  const activeBrandIdRef = useRef(activeBrandId);
+  useEffect(() => { activeBrandIdRef.current = activeBrandId; }, [activeBrandId]);
+
+  const loadQaReport = useCallback(async (runId: string) => {
+    const response = await fetch(`/api/brand-catalogue/qa?projectId=${projectId}&runId=${runId}`);
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data?.report || runIdRef.current !== runId) return;
+    setQaReport(data.report as BrandCatalogueQaReport);
+    setQaError(typeof data.report.error === "string" ? data.report.error : "");
   }, [projectId]);
 
-  useEffect(() => {
-    let active = true;
-    let resumeQaTimer: number | null = null;
-    const savedRunId = (() => {
-      try { return sessionStorage.getItem("brand-import-run-id"); } catch { return null; }
-    })();
-    if (!savedRunId) return;
-    fetch(`/api/brand-catalogue/qa?projectId=${projectId}&runId=${savedRunId}`)
-      .then(async (response) => {
-        const data = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(typeof data?.error === "string" ? data.error : "Could not load catalogue QA results.");
-        return data;
-      })
-      .then((data) => {
-        if (active && data?.report) {
-          if (runIdRef.current === savedRunId) {
-            setQaReport(data.report as BrandCatalogueQaReport);
-            setQaError(typeof data.report.error === "string" ? data.report.error : "");
-          }
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) setQaError(error instanceof Error ? error.message : "Could not load catalogue QA results.");
+  const applyRun = useCallback((run: BrandRunSummary) => {
+    runIdRef.current = run.id;
+    setUrl((current) => current || run.sourceUrl);
+    const phase: Phase = run.active
+      ? run.total ? "extracting" : "discovering"
+      : run.state === "paused" ? "paused" : run.state === "stopped" && !run.error ? "stopped" : run.error ? "error" : "done";
+    const name = run.brandName ?? "this website";
+    const counts = `${run.read} of ${run.total} pages read; added ${run.added}, duplicates ${run.duplicates}, failed ${run.failed}`;
+    const message = run.state === "pausing" ? "Pausing after the current product pages finish…"
+      : run.state === "stopping" ? "Stopping after the current product pages finish…"
+        : phase === "discovering" ? "Scanning the website for products. You can close this page."
+          : phase === "extracting" ? `Extracting ${name}: ${counts}. You can close this page.`
+            : run.error ? `Could not finish: ${run.error}`
+              : phase === "paused" ? `Paused: ${counts}.`
+                : phase === "stopped" ? `Stopped: ${counts}. Completed products are saved.`
+                  : `${run.hasMore ? "Waiting to continue" : "Finished"}: ${counts}.`;
+    setProgress({
+      phase, message, processed: run.read, added: run.added, duplicates: run.duplicates, failed: run.failed,
+      total: run.total, hasMore: run.hasMore, truncated: !run.active && run.truncated, brandId: run.brandId,
+      brandName: run.brandName, runId: run.id, failureDetails: run.active ? {} : run.failures,
+    });
+    setQaBusy(run.qaStatus === "running");
+
+    const seen = `${run.id}:${run.brandId}:${run.added}:${run.active}`;
+    if (seen !== seenRef.current) {
+      seenRef.current = seen;
+      void refreshBrandSummaries().then((brands) => {
+        if (!run.brandId || !brands.some((brand) => brand.id === run.brandId)) return;
+        if (!activeBrandIdRef.current) setActiveBrandId(run.brandId);
+        setProductPageRefresh((current) => current + 1);
+        setCategoryFacetRefresh((current) => current + 1);
+      }).catch((error: unknown) => {
+        setCatalogueLoadError(error instanceof Error ? error.message : "Could not refresh catalogue counts.");
       });
-    const key = `brand-import-qa-product-ids:${projectId}:${savedRunId}`;
-    try {
-      const stored = JSON.parse(sessionStorage.getItem(key) ?? "[]") as unknown;
-      if (Array.isArray(stored)) {
-        const ids = stored.filter((id): id is string => typeof id === "string");
-        if (ids.length > 0 && sessionStorage.getItem("brand-import-running") !== projectId) {
-          resumeQaTimer = window.setTimeout(() => {
-            if (active) enqueueQa(savedRunId, ids);
-          }, 0);
-        }
-      }
-    } catch {}
-    return () => {
-      active = false;
-      if (resumeQaTimer !== null) window.clearTimeout(resumeQaTimer);
-    };
-  }, [projectId, enqueueQa]);
-
-  const handleEvent = useCallback((event: ExtractProgressEvent) => {
-    switch (event.type) {
-      case "phase":
-        setProgress((p) => ({
-          ...p,
-          phase: event.phase as Phase,
-          message: event.message,
-          runId: event.runId ?? p.runId,
-        }));
-        break;
-      case "discovered":
-        setActiveBrandId(event.brandId);
-        runIdRef.current = event.runId;
-        try { sessionStorage.setItem("brand-import-run-id", event.runId); } catch {}
-        setBrandBuckets((prev) => ({
-          ...prev,
-          [event.brandId]: {
-            name: event.brandName,
-            products: prev[event.brandId]?.products ?? [],
-            archivedAt: prev[event.brandId]?.archivedAt ?? null,
-            productCount: prev[event.brandId]?.productCount ?? 0,
-            activeProductCount: prev[event.brandId]?.activeProductCount ?? 0,
-            archivedDuplicateCount: prev[event.brandId]?.archivedDuplicateCount ?? 0,
-            categories: prev[event.brandId]?.categories ?? [],
-          },
-        }));
-        setProgress((p) => ({
-          ...p, phase: "extracting",
-          processed: event.processed,
-          added: event.added,
-          duplicates: event.duplicates,
-          failed: event.failed,
-          total: event.total,
-          hasMore: event.hasMore,
-          brandId: event.brandId, brandName: event.brandName,
-          runId: event.runId,
-          message: `Discovered ${event.total} product pages on ${event.brandName}`,
-        }));
-        break;
-      case "product":
-        qaProductIdsRef.current.add(event.product.id);
-        try {
-          const runId = runIdRef.current;
-          if (runId) {
-            const key = `brand-import-qa-product-ids:${projectId}:${runId}`;
-            const stored = JSON.parse(sessionStorage.getItem(key) ?? "[]") as unknown;
-            const ids = Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
-            if (!ids.includes(event.product.id)) ids.push(event.product.id);
-            sessionStorage.setItem(key, JSON.stringify(ids));
-          }
-        } catch {}
-        setBrandBuckets((prev) => {
-          const bid = event.product.brand_id;
-          const current = prev[bid];
-          const existing = current?.products ?? [];
-          if (existing.some((p) => p.id === event.product.id)) return prev;
-          const categoryName = canonicalProductCategoryLabel(event.product.category_name);
-          const categories = [...(current?.categories ?? [])];
-          if (categoryName) {
-            const categoryIndex = categories.findIndex((category) => category.name === categoryName);
-            if (categoryIndex === -1) {
-              categories.push({ name: categoryName, count: 1, categoryId: event.product.category_id });
-            } else {
-              categories[categoryIndex] = { ...categories[categoryIndex], count: categories[categoryIndex].count + 1 };
-            }
-          }
-          return {
-            ...prev,
-            [bid]: {
-              name: current?.name ?? "",
-              products: [...existing, event.product],
-              archivedAt: current?.archivedAt ?? null,
-              productCount: (current?.productCount ?? 0) + 1,
-              activeProductCount: (current?.activeProductCount ?? 0) + 1,
-              archivedDuplicateCount: current?.archivedDuplicateCount ?? 0,
-              categories,
-            },
-          };
-        });
-        setProgress((p) => ({
-          ...p,
-          processed: event.processed,
-          added: event.added,
-          duplicates: event.duplicates,
-          failed: event.failed,
-          total: event.total,
-          failureDetails: Object.fromEntries(
-            Object.entries(p.failureDetails).filter(([url]) => url !== event.product.source_url),
-          ),
-        }));
-        break;
-      case "skip":
-        setProgress((p) => ({
-          ...p,
-          processed: event.processed,
-          added: event.added,
-          duplicates: event.duplicates,
-          failed: event.failed,
-          total: event.total,
-          failureDetails: { ...p.failureDetails, [event.url]: event.reason },
-        }));
-        break;
-      case "done":
-        retryModeRef.current = event.retrying;
-        try {
-          if (event.hasMore) sessionStorage.setItem("brand-import-retry-mode", String(event.retrying));
-          else sessionStorage.removeItem("brand-import-retry-mode");
-        } catch {}
-        if (!event.hasMore) {
-          const qaIds = [...qaProductIdsRef.current];
-          qaProductIdsRef.current.clear();
-          try {
-            const key = `brand-import-qa-product-ids:${projectId}:${event.runId}`;
-            const stored = JSON.parse(sessionStorage.getItem(key) ?? "[]") as unknown;
-            if (Array.isArray(stored)) {
-              for (const id of stored) {
-                if (typeof id === "string" && !qaIds.includes(id)) qaIds.push(id);
-              }
-            }
-          } catch {}
-          if (qaIds.length > 0) enqueueQa(event.runId, qaIds);
-        }
-        if (event.hasMore) {
-          // More batches remain - resume without resetting UI.
-          // Set the flag so stream-closure fallback doesn't fire a duplicate.
-          hasMorePendingRef.current = true;
-          setTimeout(() => {
-            hasMorePendingRef.current = false;
-            setResumeFlag((n) => n + 1);
-          }, 400);
-          setProgress((p) => ({
-            ...p, phase: "extracting", processed: event.processed,
-            added: event.added, duplicates: event.duplicates, failed: event.failed,
-            total: event.total, hasMore: event.hasMore, truncated: event.truncated,
-            message: `${event.retrying ? "Retried" : "Processed"} ${event.processed} of ${event.total}; continuing…`,
-          }));
-        } else {
-          try { sessionStorage.removeItem("brand-import-running"); } catch {}
-          try { sessionStorage.removeItem("brand-import-control-state"); } catch {}
-          setProductPageRefresh((current) => current + 1);
-          setCategoryFacetRefresh((current) => current + 1);
-          void refreshBrandSummaries().catch((error: unknown) => {
-            setCatalogueLoadError(error instanceof Error ? error.message : "Could not refresh catalogue counts.");
-          });
-          setProgress((p) => ({
-            ...p, phase: "done", processed: event.processed, added: event.added,
-            duplicates: event.duplicates, failed: event.failed,
-            total: event.total, hasMore: event.hasMore, brandId: event.brandId,
-            runId: event.runId, truncated: event.truncated,
-            message: `Discovered ${event.total}; processed ${event.processed}; added ${event.added}; duplicates ${event.duplicates}; failed ${event.failed}.${event.truncated ? " Discovery reached a configured product, collection, or sitemap crawl limit; more products may remain." : ""}`,
-          }));
-        }
-        break;
-      case "controlled":
-        try {
-          sessionStorage.removeItem("brand-import-running");
-          sessionStorage.setItem("brand-import-control-state", event.state);
-          sessionStorage.setItem("brand-import-run-id", event.runId);
-        } catch {}
-        setControlPending(null);
-        setControlError("");
-        setProgress((p) => ({
-          ...p,
-          phase: event.state,
-          processed: event.processed,
-          added: event.added,
-          duplicates: event.duplicates,
-          failed: event.failed,
-          total: event.total,
-          hasMore: event.hasMore,
-          brandId: event.brandId,
-          runId: event.runId,
-          message: event.state === "paused"
-            ? "Import paused. Resume when you are ready."
-            : "Import stopped. Completed products have been saved.",
-        }));
-        break;
-      case "error":
-        try { sessionStorage.removeItem("brand-import-running"); } catch {}
-        setControlPending(null);
-        setProgress((p) => ({ ...p, phase: "error", message: event.message }));
-        break;
     }
-  }, [enqueueQa, projectId, refreshBrandSummaries]);
+    const qaSeen = `${run.id}:${run.qaStatus}:${run.active}`;
+    if (qaSeen !== qaSeenRef.current) {
+      qaSeenRef.current = qaSeen;
+      void loadQaReport(run.id).catch(() => {});
+    }
+  }, [loadQaReport, refreshBrandSummaries]);
 
-  const runStream = useCallback(async (
-    brandUrl: string,
-    pid: string,
-    options: { runId?: string; retryFailed?: boolean } = {},
-  ) => {
-    const res = await fetch("/api/brand-catalogue", {
+  const loadRun = useCallback(async () => {
+    const response = await fetch(`/api/brand-catalogue?projectId=${projectId}&jobs=true`);
+    const data = await response.json().catch(() => null);
+    if (response.ok && data?.runs?.[0]) applyRun(data.runs[0] as BrandRunSummary);
+  }, [applyRun, projectId]);
+
+  const following = progress.phase === "discovering" || progress.phase === "extracting" || qaBusy;
+  useEffect(() => {
+    const first = window.setTimeout(() => void loadRun().catch(() => {}), 0);
+    const timer = following ? window.setInterval(() => void loadRun().catch(() => {}), 4000) : undefined;
+    return () => { window.clearTimeout(first); window.clearInterval(timer); };
+  }, [following, loadRun]);
+
+  const requestImport = useCallback(async (body: Record<string, unknown>) => {
+    const response = await fetch("/api/brand-catalogue", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ brandUrl, projectId: pid, ...options }),
+      body: JSON.stringify({ projectId, ...body }),
     });
-    if (!res.ok || !res.body) {
-      const body = await res.json().catch(() => null);
-      setProgress((p) => ({
-        ...p,
-        phase: "error",
-        message: typeof body?.error === "string" ? body.error : "Failed to connect. Please try again.",
-      }));
-      return;
-    }
-    const reader = res.body.getReader();
-    readerRef.current = reader;
-    const decoder = new TextDecoder();
-    let buffer = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n\n");
-      buffer = lines.pop() ?? "";
-      for (const chunk of lines) {
-        const dataLine = chunk.split("\n").find((l) => l.startsWith("data: "));
-        if (!dataLine) continue;
-        try { handleEvent(JSON.parse(dataLine.slice(6))); } catch { /* ignore */ }
-      }
-    }
-    // Stream closed - if still running AND no hasMore resume is already
-    // pending, treat as an unexpected drop and auto-resume.
-    setProgress((p) => {
-      if (
-        !hasMorePendingRef.current &&
-        (p.phase === "discovering" || p.phase === "extracting")
-      ) {
-        setTimeout(() => setResumeFlag((n) => n + 1), 300);
-        return { ...p, phase: "idle", message: "" };
-      }
-      return p;
-    });
-  }, [handleEvent]);
-
-  // Auto-resume when stream drops mid-extraction or user returns to page
-  useEffect(() => {
-    if (resumeFlag === 0 || !url.trim()) return;
-    try { sessionStorage.setItem("brand-import-running", projectId); } catch {}
-    const timer = setTimeout(() => {
-      setProgress((p) => ({ ...p, phase: "extracting", message: "Resuming…" }));
-      runStream(url.trim(), projectId, {
-        runId: runIdRef.current ?? undefined,
-        retryFailed: retryModeRef.current,
-      });
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [resumeFlag, url, projectId, runStream]);
-
-  // Warn before reload/navigate-away while extraction is running
-  useEffect(() => {
-    const isRunningNow = ["discovering", "extracting"].includes(progress.phase);
-    if (!isRunningNow) return;
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = ""; // required by Chrome/Edge to show the dialog
-    };
-    window.addEventListener("beforeunload", handler);
-    return () => window.removeEventListener("beforeunload", handler);
-  }, [progress.phase]);
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(typeof data?.error === "string" ? data.error : "Could not start the import.");
+    if (data?.run) applyRun(data.run as BrandRunSummary);
+  }, [applyRun, projectId]);
 
   const startExtraction = useCallback(async () => {
     const trimmed = url.trim();
     if (!trimmed) return;
-    try { new URL(trimmed); } catch { return; }
-
-    readerRef.current?.cancel().catch(() => {});
+    const address = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
     setAlreadyInProject(new Set());
     setProgressDismissed(false);
     setAddResult(null);
@@ -945,63 +628,34 @@ export default function BrandImportPage() {
     setQaReport(null);
     setQaError("");
     setQaSelectedIssueIds(new Set());
-    qaProductIdsRef.current.clear();
     setCategoryFilter("all");
     setProductSearch("");
+    setControlError("");
+    setControlPending(null);
     runIdRef.current = null;
-    retryModeRef.current = false;
-    try {
-      const previousRunId = sessionStorage.getItem("brand-import-run-id");
-      if (previousRunId) sessionStorage.removeItem(`brand-import-qa-product-ids:${projectId}:${previousRunId}`);
-      sessionStorage.removeItem("brand-import-run-id");
-      sessionStorage.removeItem("brand-import-retry-mode");
-    } catch {}
     setProgress({
-      phase: "discovering", message: "Connecting…", processed: 0, added: 0, duplicates: 0, failed: 0,
+      phase: "discovering", message: "Starting…", processed: 0, added: 0, duplicates: 0, failed: 0,
       total: 0, hasMore: false, truncated: false, brandId: null, brandName: null,
       runId: null, failureDetails: {},
     });
-
-    // Mark extraction as running so we can auto-resume if the user navigates away
-    setControlError("");
-    setControlPending(null);
-    try { sessionStorage.setItem("brand-import-running", projectId); } catch {}
-    try { sessionStorage.removeItem("brand-import-control-state"); } catch {}
-    await runStream(trimmed, projectId);
-  }, [url, projectId, runStream]);
+    try {
+      await requestImport({ brandUrl: address });
+    } catch (error) {
+      setProgress((p) => ({ ...p, phase: "error", message: error instanceof Error ? error.message : "Could not start the import." }));
+    }
+  }, [url, requestImport]);
 
   const resumeImport = useCallback(async (retryFailed = false) => {
     const runId = runIdRef.current;
-    if (!runId || !url.trim()) return;
-    if (progress.phase === "paused") {
-      try {
-        const response = await fetch("/api/brand-catalogue", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ projectId, runId, action: "resume_import" }),
-        });
-        const data = await response.json().catch(() => null);
-        if (!response.ok) {
-          throw new Error(typeof data?.error === "string" ? data.error : "Could not resume this import.");
-        }
-      } catch (error) {
-        setControlError(error instanceof Error ? error.message : "Could not resume this import.");
-        return;
-      }
-    }
-    retryModeRef.current = retryFailed;
+    if (!runId) return;
     setProgressDismissed(false);
-    try { sessionStorage.setItem("brand-import-running", projectId); } catch {}
-    try { sessionStorage.removeItem("brand-import-control-state"); } catch {}
-    try { sessionStorage.setItem("brand-import-retry-mode", String(retryFailed)); } catch {}
-    setProgress((p) => ({
-      ...p,
-      phase: "extracting",
-      hasMore: true,
-      message: retryFailed ? "Retrying failed product pages…" : "Continuing the saved import…",
-    }));
-    await runStream(url.trim(), projectId, { runId, retryFailed });
-  }, [progress.phase, url, projectId, runStream]);
+    setControlError("");
+    try {
+      await requestImport({ runId, retryFailed });
+    } catch (error) {
+      setControlError(error instanceof Error ? error.message : "Could not continue this import.");
+    }
+  }, [requestImport]);
 
   const requestImportControl = useCallback(async (action: "pause_import" | "stop_import") => {
     const runId = runIdRef.current;
@@ -1019,30 +673,13 @@ export default function BrandImportPage() {
       if (!response.ok) {
         throw new Error(typeof data?.error === "string" ? data.error : `Could not ${control} this import.`);
       }
-      if (data?.controlState === "stopped") {
-        try {
-          sessionStorage.removeItem("brand-import-running");
-          sessionStorage.setItem("brand-import-control-state", "stopped");
-        } catch {}
-        setProgress((current) => ({
-          ...current,
-          phase: "stopped",
-          message: "Import stopped. Completed products have been saved.",
-        }));
-      } else {
-        setProgress((current) => ({
-          ...current,
-          message: control === "pause"
-            ? "Pausing after the current product pages finish…"
-            : "Stopping after the current product pages finish…",
-        }));
-      }
+      await loadRun();
     } catch (error) {
       setControlError(error instanceof Error ? error.message : `Could not ${control} this import.`);
     } finally {
       setControlPending(null);
     }
-  }, [projectId]);
+  }, [loadRun, projectId]);
 
   const toggleSelect = useCallback((id: string) => {
     toggleSelection({ type: "catalogue_product", id });
@@ -1669,7 +1306,7 @@ export default function BrandImportPage() {
             )
           ) : (
             <button
-              onClick={() => progress.phase === "paused" ? void resumeImport(retryModeRef.current) : void startExtraction()}
+              onClick={() => progress.phase === "paused" ? void resumeImport(false) : void startExtraction()}
               disabled={!url.trim() || controlPending !== null}
               className="shrink-0 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground transition-colors hover:bg-accent-hover disabled:opacity-50"
             >
@@ -1812,7 +1449,7 @@ export default function BrandImportPage() {
           </div>
         </div>
       )}
-      {!isRunning && !["paused", "stopped"].includes(progress.phase) && progress.runId && progress.hasMore && (
+      {!isRunning && progress.phase !== "paused" && progress.runId && progress.hasMore && (
         <button
           onClick={() => resumeImport(false)}
           className="rounded-lg border border-border px-3 py-1.5 text-xs text-foreground transition-colors hover:border-accent/50"

@@ -19,14 +19,18 @@ import {
 } from "@/lib/bulk/productIdentityPersistence";
 import {
   mergeProductCategoryHints,
+  savedCategory,
   parseProductCategoryHints,
   resolveProductCategoryHint,
   type ProductCategoryHintsByProduct,
 } from "@/lib/productCategory";
 import { brandNameFromUrl, resolveCanonicalBrandName } from "@/lib/brandIdentity";
+import { ListingPageError } from "@/lib/listingPage";
+import { afterBatch, isJobActive, type LibraryJob } from "@/lib/libraryJob";
 
 const DISCOVERY_PAGE_SIZE = 1000;
 const IMPORT_BATCH_SIZE = 12;
+const PRODUCT_TIMEOUT_MS = 75_000;
 
 export interface LibraryRun {
   id: string;
@@ -42,6 +46,9 @@ export interface LibraryRun {
   duplicate_count: number;
   failed_count: number;
   status: "ready" | "complete" | "failed";
+  control_state: string | null;
+  updated_at: string;
+  failure_details: Record<string, unknown>;
 }
 
 export interface LibraryBatchResult {
@@ -75,10 +82,14 @@ function asRun(row: Record<string, unknown>): LibraryRun {
     duplicate_count: Number(row.duplicate_count ?? 0),
     failed_count: Number(row.failed_count ?? 0),
     status: row.status as LibraryRun["status"],
+    control_state: (row.control_state as string | null) ?? null,
+    updated_at: row.updated_at as string,
+    failure_details: (row.failure_details as Record<string, unknown> | null) ?? {},
   };
 }
 
-export async function startLibraryImport(sourceUrl: string): Promise<LibraryRun> {
+/** Records the import at once; the website itself is read by the background job. */
+export async function createLibraryRun(sourceUrl: string): Promise<LibraryRun> {
   const trimmedUrl = sourceUrl.trim();
   const normalizedInput = /^[a-z][a-z\d+.-]*:\/\//i.test(trimmedUrl) ? trimmedUrl : `https://${trimmedUrl}`;
   const parsed = new URL(normalizedInput);
@@ -86,7 +97,19 @@ export async function startLibraryImport(sourceUrl: string): Promise<LibraryRun>
     throw new Error("Enter a public http or https website URL.");
   }
   parsed.hash = "";
-  const url = parsed.toString();
+
+  const { data, error } = await getSupabaseAdmin()
+    .from("library_import_runs")
+    .insert({ source_url: parsed.toString(), status: "ready", control_state: "running" })
+    .select("*")
+    .single();
+  if (error || !data) throw new Error(error?.message ?? "Could not start the Library import.");
+  return asRun(data as Record<string, unknown>);
+}
+
+async function discoverLibraryRun(run: LibraryRun): Promise<void> {
+  const url = run.source_url;
+  const parsed = new URL(url);
   const homepage = await fetchPageSignals(url).catch(() => null);
   const isIndividualProduct =
     isProductPageUrl(url) ||
@@ -127,21 +150,100 @@ export async function startLibraryImport(sourceUrl: string): Promise<LibraryRun>
     throw new Error("No individual product pages were discovered. Try a product URL or retry after the site catalogue becomes available.");
   }
 
-  const supabase = getSupabaseAdmin();
-  const { data, error } = await supabase
+  await updateRun(run.id, {
+    brand_name: brandName,
+    product_urls: productUrls,
+    product_category_hints: productCategoryHints,
+    discovery_truncated: discoveryTruncated,
+  });
+}
+
+async function updateRun(runId: string, values: Record<string, unknown>): Promise<void> {
+  const { error } = await getSupabaseAdmin()
     .from("library_import_runs")
-    .insert({
-      source_url: url,
-      brand_name: brandName,
-      product_urls: productUrls,
-      product_category_hints: productCategoryHints,
-      discovery_truncated: discoveryTruncated,
-      status: "ready",
-    })
+    .update({ ...values, updated_at: new Date().toISOString() })
+    .eq("id", runId);
+  if (error) throw new Error(error.message);
+}
+
+/** Marks an idle run as taken by a new job. False when a job is already working on it. */
+export async function claimLibraryRun(runId: string): Promise<boolean> {
+  const run = await getLibraryRun(runId);
+  if (isJobActive(run)) return false;
+  const { data, error } = await getSupabaseAdmin()
+    .from("library_import_runs")
+    .update({ control_state: "running", failure_details: {}, updated_at: new Date().toISOString() })
+    .eq("id", runId)
+    .eq("updated_at", run.updated_at)
+    .select("id");
+  if (error) throw new Error(error.message);
+  return (data ?? []).length > 0;
+}
+
+export async function requestLibraryStop(runId: string): Promise<void> {
+  const { error } = await getSupabaseAdmin()
+    .from("library_import_runs")
+    .update({ control_state: "stop_requested" })
+    .eq("id", runId)
+    .eq("control_state", "running");
+  if (error) throw new Error(error.message);
+}
+
+export async function failLibraryRun(runId: string, message: string): Promise<void> {
+  const run = await getLibraryRun(runId);
+  await updateRun(runId, {
+    control_state: "paused",
+    failure_details: { job: message.replace(/^[A-Za-z]*Error: /, "") },
+    ...(run.product_urls.length === 0 ? { status: "failed" } : {}),
+  });
+}
+
+/** One step of a background import. Returns the next step, or null when there is nothing left. */
+export async function runLibraryJob(runId: string, job: LibraryJob): Promise<LibraryJob | null> {
+  const run = await getLibraryRun(runId);
+  if (run.control_state === "stop_requested") {
+    await updateRun(runId, { control_state: "stopped" });
+    return null;
+  }
+  if (run.control_state !== "running") return null;
+  await updateRun(runId, {});
+
+  if (job.action === "start") {
+    if (run.product_urls.length === 0) await discoverLibraryRun(run);
+    return { action: "process" };
+  }
+  if (job.action === "discover_more") {
+    await continueLibraryDiscovery(runId);
+    return { action: "process" };
+  }
+  const retryFailed = job.action === "retry_failed";
+  const current = retryFailed
+    ? { ...job, retryBatches: job.retryBatches ?? Math.ceil(run.failed_urls.length / IMPORT_BATCH_SIZE) }
+    : job;
+  const { run: updated } = await processLibraryBatch(runId, { retryFailed });
+  const next = afterBatch(current, {
+    nextIndex: updated.next_index,
+    discovered: updated.product_urls.length,
+    discoveryTruncated: updated.discovery_truncated,
+    failed: updated.failed_urls.length,
+  });
+  if (!next) await updateRun(runId, { control_state: "paused" });
+  return next;
+}
+
+/** Imports still working, plus the most recent one from the last day. */
+export async function listLibraryRuns(): Promise<LibraryRun[]> {
+  const { data, error } = await getSupabaseAdmin()
+    .from("library_import_runs")
     .select("*")
-    .single();
-  if (error || !data) throw new Error(error?.message ?? "Could not start the Library import.");
-  return asRun(data as Record<string, unknown>);
+    .is("project_id", null)
+    .is("brand_id", null)
+    .order("updated_at", { ascending: false })
+    .limit(10);
+  if (error) throw new Error(error.message);
+  const recent = Date.now() - 24 * 60 * 60_000;
+  return (data ?? []).map((row) => asRun(row as Record<string, unknown>))
+    .filter((run, index) => isJobActive(run) || (index === 0 && Date.parse(run.updated_at) > recent));
 }
 
 async function saveLibraryProduct(
@@ -190,11 +292,15 @@ async function saveLibraryProduct(
     return "duplicate";
   }
 
-  const extracted: ExtractedProductData = await extractProductFromUrl(url);
+  const extracted: ExtractedProductData = await extractProductFromUrl(url, null, AbortSignal.timeout(PRODUCT_TIMEOUT_MS));
   if (!extracted.name.trim()) throw new Error("Page did not contain a product name.");
 
   const brandName = fallbackBrand || extracted.brandName?.trim() || brandNameFromUrl(url);
-  const categoryHint = resolveProductCategoryHint(url, extracted.categoryHint, collectionHints);
+  const categoryHint = savedCategory(
+    resolveProductCategoryHint(url, extracted.categoryHint, collectionHints, extracted.name),
+    extracted.name,
+    url,
+  );
   const categoryId = categoryHint ? await resolveCategory(categoryHint.name) : null;
   const baseSlug = slugify(`${brandName} ${extracted.name}`) || "product";
   const slug = `${baseSlug}-${nanoid(6)}`;
@@ -468,6 +574,7 @@ export async function processLibraryBatch(
   let failed = 0;
   let imageFailures = 0;
   let next = 0;
+  const listed = new Set<string>();
 
   const worker = async () => {
     for (;;) {
@@ -488,19 +595,28 @@ export async function processLibraryBatch(
           imageFailures++;
         }
         failedUrls.delete(url);
-      } catch {
-        failed++;
-        failedUrls.add(url);
+      } catch (error) {
+        // A category page adds its products to the queue instead of becoming one.
+        if (error instanceof ListingPageError && error.links.length > 0) {
+          error.links.forEach((link) => listed.add(link));
+          failedUrls.delete(url);
+        } else {
+          failed++;
+          failedUrls.add(url);
+        }
       }
     }
   };
   await Promise.all(Array.from({ length: Math.min(4, batch.length) }, worker));
 
   const nextIndex = retrying ? run.next_index : run.next_index + batch.length;
-  const status = nextIndex >= run.product_urls.length ? "complete" : "ready";
+  const queued = new Set(run.product_urls);
+  const productUrls = [...run.product_urls, ...[...listed].filter((link) => !queued.has(link))].slice(0, 5000);
+  const status = nextIndex >= productUrls.length ? "complete" : "ready";
   const { data: updated, error: updateError } = await supabase
     .from("library_import_runs")
     .update({
+      product_urls: productUrls,
       next_index: nextIndex,
       failed_urls: [...failedUrls],
       processed_count: retrying ? run.processed_count : run.processed_count + batch.length,

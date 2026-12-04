@@ -18,10 +18,12 @@ import { createProductIdentityIndex, resolveProductIdentity, type ProductIdentit
 import { recordProductIdentityDecision, registerProductIdentity } from "@/lib/bulk/productIdentityPersistence";
 import { recordBrandImportDiagnostic } from "@/lib/bulk/brandImportDiagnostics";
 import { resolveCanonicalBrandName } from "@/lib/brandIdentity";
+import { ListingPageError } from "@/lib/listingPage";
 import {
   categoryFromProductUrl,
   parseProductCategoryHints,
   resolveProductCategoryHint,
+  savedCategory,
   type ProductCategoryHintsByProduct,
 } from "@/lib/productCategory";
 import type { ExtractedProductData } from "@/lib/types";
@@ -114,7 +116,7 @@ interface BrandImportRun {
 }
 
 const MAX_PER_CALL = 20;
-const PRODUCT_EXTRACTION_TIMEOUT_MS = 45_000;
+const PRODUCT_EXTRACTION_TIMEOUT_MS = 60_000;
 const HOMEPAGE_TIMEOUT_MS = 20_000;
 const CATALOGUE_IDENTITY_FIELDS =
   "source_url, canonical_url, identity_attributes, id, name, slug, description, images, primary_image_url, category_id, category_name, extracted_at, brand_id, brand_name, designer_name, duplicate_of_id";
@@ -248,6 +250,10 @@ export async function extractBrandCatalogue(
     runId?: string;
     retryFailed?: boolean;
     signal?: AbortSignal;
+    /** Stop once the website is scanned; the background job extracts in later steps. */
+    discoverOnly?: boolean;
+    /** Pages to read in this call. */
+    batchSize?: number;
   }
 ): Promise<void> {
   const supabase = getSupabaseAdmin();
@@ -256,8 +262,19 @@ export async function extractBrandCatalogue(
 
   try {
     let run: BrandImportRun;
-
+    // A background import records its run first; the website is scanned here.
+    let unscanned = false;
     if (resuming) {
+      const { data: pending } = await supabase
+        .from("library_import_runs")
+        .select("brand_id")
+        .eq("id", runId)
+        .eq("project_id", projectId)
+        .maybeSingle();
+      unscanned = Boolean(pending) && pending?.brand_id === null;
+    }
+
+    if (resuming && !unscanned) {
       const { data, error } = await supabase
         .from("library_import_runs")
         .select("*")
@@ -357,10 +374,7 @@ export async function extractBrandCatalogue(
         throw new Error("No individual product pages were discovered. Try a category URL or retry after the site catalogue becomes available.");
       }
 
-      const { data, error } = await supabase
-        .from("library_import_runs")
-        .insert({
-          id: runId,
+      const found = {
           source_url: brandUrl,
           brand_name: resolved.name,
           brand_id: resolved.id,
@@ -369,7 +383,11 @@ export async function extractBrandCatalogue(
           product_category_hints: crawl.categoryHintsByProduct,
           discovery_truncated: crawl.stats.truncated,
           status: "ready",
-        })
+        };
+      const runs = supabase.from("library_import_runs");
+      const { data, error } = await (unscanned
+        ? runs.update({ ...found, updated_at: new Date().toISOString() }).eq("id", runId).eq("project_id", projectId)
+        : runs.insert({ id: runId, ...found }))
         .select("*")
         .single();
       if (error || !data) throw new Error(error?.message ?? "Could not create the brand import run.");
@@ -403,7 +421,9 @@ export async function extractBrandCatalogue(
         hasMore: run.next_index < run.product_urls.length,
       });
     }
+    if (options?.discoverOnly) return;
 
+    const perCall = options?.batchSize ?? MAX_PER_CALL;
     const retrying = options?.retryFailed === true;
     const controlState = run.control_state ?? "running";
     if (controlState !== "running") {
@@ -434,8 +454,8 @@ export async function extractBrandCatalogue(
       retryCursor = 0;
     }
     const batch = retrying
-      ? retryUrls.slice(retryCursor, retryCursor + MAX_PER_CALL)
-      : run.product_urls.slice(run.next_index, run.next_index + MAX_PER_CALL);
+      ? retryUrls.slice(retryCursor, retryCursor + perCall)
+      : run.product_urls.slice(run.next_index, run.next_index + perCall);
     onEvent({
       type: "phase",
       phase: "extracting",
@@ -480,6 +500,7 @@ export async function extractBrandCatalogue(
     let processedInBatch = 0;
     let progressProcessed = run.processed_count;
     const attemptedUrls = new Set<string>();
+    const listed = new Set<string>();
     const markProcessed = () => {
       processedInBatch++;
       progressProcessed = run.processed_count + processedInBatch;
@@ -563,7 +584,7 @@ export async function extractBrandCatalogue(
             extracted.categoryHintSource === "source",
             extracted.categoryHintSource === "model_verified",
           );
-          const categoryName = categoryHint?.name ?? null;
+          const categoryName = savedCategory(categoryHint, extracted.name, url)?.name ?? null;
           const images = extracted.imageUrls ?? [];
           const incoming: CatalogueIdentityRecord = {
             brand_id: run.brand_id,
@@ -758,6 +779,15 @@ export async function extractBrandCatalogue(
         }
       } catch (error) {
         if (options?.signal?.aborted) throw error;
+        // A category page adds its products to the queue instead of becoming one.
+        if (error instanceof ListingPageError && error.links.length > 0) {
+          error.links.forEach((link) => listed.add(link));
+          attemptedUrls.add(url);
+          failedUrls.delete(url);
+          delete failureDetails[url];
+          markProcessed();
+          return;
+        }
         const reason = error instanceof Error ? error.message : String(error);
         const failureType = failureTypeFor(reason);
         attemptedUrls.add(url);
@@ -795,7 +825,9 @@ export async function extractBrandCatalogue(
     const nextIndex = retrying ? run.next_index : run.next_index + attemptedPrefix;
     const retryNextCursor = retryCursor + attemptedPrefix;
     const retryHasMore = retrying && retryNextCursor < retryUrls.length;
-    const hasMore = retrying ? retryHasMore : nextIndex < run.product_urls.length;
+    const queued = new Set(run.product_urls);
+    const productUrls = [...run.product_urls, ...[...listed].filter((link) => !queued.has(link))].slice(0, 5000);
+    const hasMore = retrying ? retryHasMore : nextIndex < productUrls.length;
     const settledControlState = hasMore
       ? controlStateAtCheckpoint === "pause_requested" ? "paused"
         : controlStateAtCheckpoint === "stop_requested" ? "stopped"
@@ -804,6 +836,7 @@ export async function extractBrandCatalogue(
     const { data: updated, error: updateError } = await supabase
       .from("library_import_runs")
       .update({
+        ...(productUrls.length > run.product_urls.length ? { product_urls: productUrls } : {}),
         next_index: nextIndex,
         failed_urls: [...failedUrls],
         failure_details: failureDetails,

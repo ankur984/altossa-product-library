@@ -50,3 +50,8 @@ next-env.d.ts
 
 # local secrets notes
 /keys.txt
+
+# background jobs: local state and generated routes
+/.workflow-data/
+/.swc/
+/app/.well-known/workflow/

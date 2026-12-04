@@ -1,6 +1,6 @@
 import { config } from "@/lib/config";
 
-type FailureKind = "rate_limit" | "quota" | "auth" | "transient" | "other";
+type FailureKind = "rate_limit" | "quota" | "auth" | "transient" | "model_output" | "other";
 
 interface KeyState {
   key: string;
@@ -16,11 +16,12 @@ export class GroqKeyManager {
   private states: KeyState[];
   private cursor = 0;
 
-  constructor(keys: string[]) {
+  constructor(keys: string[], startAt = 0) {
     if (keys.length === 0) {
       throw new Error("No Groq API keys configured (GROQ_API_KEY_<number>)");
     }
     this.states = keys.map((key) => ({ key, cooldownUntil: 0, failures: 0 }));
+    this.cursor = startAt % keys.length;
   }
 
   size() {
@@ -54,7 +55,8 @@ export class GroqKeyManager {
 
   reportFailure(index: number, kind: FailureKind, retryAfterMs?: number) {
     const s = this.states[index];
-    if (!s) return;
+    // A malformed answer says nothing about the key.
+    if (!s || kind === "model_output") return;
     s.failures += 1;
     const now = Date.now();
     if (kind === "rate_limit") {
@@ -86,7 +88,8 @@ declare global {
 
 export function getGroqKeyManager(): GroqKeyManager {
   if (!global.__altossaGroqKeyManager) {
-    global.__altossaGroqKeyManager = new GroqKeyManager(config.groq.keys);
+    // Each server instance starts elsewhere, so they do not all load the first key.
+    global.__altossaGroqKeyManager = new GroqKeyManager(config.groq.keys, Math.floor(Math.random() * 10_000));
   }
   return global.__altossaGroqKeyManager;
 }
@@ -103,6 +106,9 @@ export function classifyGroqError(err: unknown): FailureKind {
   if (status === 429 || message.includes("rate limit")) return "rate_limit";
   if (status === 401 || status === 403) return "auth";
   if (message.includes("quota") || message.includes("insufficient")) return "quota";
+  if (/failed to generate json|does not match the expected schema|failed_generation|no object generated/.test(message)) {
+    return "model_output";
+  }
   if ([408, 425, 500, 502, 503, 504].includes(status ?? 0) ||
     /econnreset|etimedout|fetch failed|network error|temporarily unavailable|service unavailable/i.test(message)) {
     return "transient";

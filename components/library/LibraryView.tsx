@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { SmartImage } from "@/components/common/SmartImage";
 import { CopyProductsDialog } from "@/components/project/CopyProductsDialog";
+import { MAX_DISCOVERED_PRODUCTS } from "@/lib/libraryJob";
 
 type LibraryProduct = {
   id: string;
@@ -20,6 +21,7 @@ type LibraryProduct = {
 };
 
 type ImportRun = {
+  sourceUrl: string;
   id: string;
   brandName: string | null;
   discovered: number;
@@ -30,12 +32,13 @@ type ImportRun = {
   failedUrlCount: number;
   discoveryTruncated: boolean;
   hasMore: boolean;
-  status: string;
+  active: boolean;
+  stopping: boolean;
+  stopped: boolean;
+  error: string | null;
 };
 
 const PAGE_SIZE = 60;
-const MAX_DISCOVERED_PRODUCTS = 5000;
-const LIBRARY_RUN_KEY = "altossa-library-run";
 const missingImage = <div className="flex h-full items-center justify-center text-xs text-muted">Image unavailable</div>;
 
 export function LibraryView({ returnProjectId }: { returnProjectId: string | null }) {
@@ -51,10 +54,8 @@ export function LibraryView({ returnProjectId }: { returnProjectId: string | nul
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [url, setUrl] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [stopping, setStopping] = useState(false);
-  const stopRef = useRef(false);
-  const [run, setRun] = useState<ImportRun | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [runs, setRuns] = useState<ImportRun[]>([]);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [showCopy, setShowCopy] = useState(false);
@@ -91,18 +92,19 @@ export function LibraryView({ returnProjectId }: { returnProjectId: string | nul
     return () => { active = false; };
   }, [debouncedQuery, brand, category]);
 
+  const loadRuns = async () => {
+    const response = await fetch("/api/library/import");
+    const data = await response.json().catch(() => null);
+    if (response.ok && Array.isArray(data?.runs)) setRuns(data.runs);
+  };
+
+  // Imports run on the server; the page only asks how far they are.
+  const working = runs.some((item) => item.active);
   useEffect(() => {
-    const savedRunId = sessionStorage.getItem(LIBRARY_RUN_KEY);
-    if (!savedRunId) return;
-    sessionStorage.setItem(LIBRARY_RUN_KEY, savedRunId);
-    fetch(`/api/library/import?runId=${encodeURIComponent(savedRunId)}`)
-      .then(async (response) => {
-        const data = await response.json();
-        if (response.ok) setRun(data.run);
-        else sessionStorage.removeItem(LIBRARY_RUN_KEY);
-      })
-      .catch(() => {});
-  }, []);
+    const first = setTimeout(() => void loadRuns().catch(() => {}), 0);
+    const timer = working ? setInterval(() => void loadRuns().catch(() => {}), 4000) : undefined;
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [working]);
 
   const refreshProducts = async (filters?: { q?: string; brand?: string; category?: string }) => {
     const params = new URLSearchParams({ limit: String(PAGE_SIZE) });
@@ -138,97 +140,47 @@ export function LibraryView({ returnProjectId }: { returnProjectId: string | nul
     }
   };
 
-  // Leaving the page ends the loop after the batch in progress.
+  const addedSoFar = runs.map((item) => `${item.id}:${item.added}`).join();
   useEffect(() => {
-    stopRef.current = false;
-    return () => { stopRef.current = true; };
-  }, []);
+    if (!addedSoFar) return;
+    const timer = setTimeout(() => void refreshProducts().catch(() => {}), 0);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only new products should reload the grid
+  }, [addedSoFar]);
 
-  useEffect(() => {
-    if (!importing) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [importing]);
-
-  const requestImport = async (body: Record<string, unknown>, repeatable: boolean) => {
-    for (let attempt = 1; ; attempt++) {
-      let response: Response | null = null;
-      try {
-        response = await fetch("/api/library/import", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-      } catch (cause) {
-        if (!repeatable || attempt >= 3) throw cause;
-      }
-      if (response) {
-        const data = await response.json().catch(() => null);
-        if (response.ok && data?.run) return data;
-        if (!repeatable || attempt >= 3 || ![502, 503, 504].includes(response.status)) {
-          throw new Error(data?.error || `Library import failed (${response.status}).`);
-        }
-      }
-      await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
-    }
-  };
-
-  /** Runs batch after batch until every discovered page is read, or Stop is pressed. */
-  const submitImport = async (action: "start" | "process" | "retry_failed" | "discover_more") => {
-    setImporting(true);
-    setStopping(false);
-    stopRef.current = false;
+  const submitImport = async (body: { action: string; url?: string; runId?: string }) => {
+    setSubmitting(true);
     setError(null);
     setMessage(null);
-    const totals = { added: 0, duplicates: 0, failed: 0, imageFailures: 0 };
-    const counts = () =>
-      `added ${totals.added}, duplicates ${totals.duplicates}, failed ${totals.failed}` +
-      (totals.imageFailures ? `, images unavailable ${totals.imageFailures}` : "");
     try {
-      let step = action;
-      let runId = run?.id;
-      let discovered = run?.discovered ?? 0;
-      for (;;) {
-        const data = await requestImport(step === "start" ? { action: step, url } : { action: step, runId }, step !== "start");
-        const current: ImportRun = data.run;
-        totals.added += data.batch.added;
-        totals.duplicates += data.batch.duplicates;
-        totals.failed += data.batch.failed;
-        totals.imageFailures += data.batch.imageFailures ?? 0;
-        setRun(current);
-        sessionStorage.setItem(LIBRARY_RUN_KEY, current.id);
-        if (step === "start") setUrl("");
-        setMessage(`Extracting ${current.brandName ?? "products"}: ${current.processed} of ${current.discovered} pages read; ${counts()}. Keep this page open.`);
-        await refreshProducts().catch(() => {});
-        const nothingNew = step === "discover_more" && current.discovered <= discovered;
-        discovered = current.discovered;
-        runId = current.id;
-        const more = current.hasMore
-          ? "process"
-          : current.discoveryTruncated && current.discovered < MAX_DISCOVERED_PRODUCTS && !nothingNew
-            ? "discover_more"
-            : null;
-        if (!more || stopRef.current) {
-          const noMore = nothingNew ? " No further product pages were found from this link; for more, paste a category page link." : "";
-          setMessage(`${more ? "Stopped" : "Finished"}: ${current.processed} of ${current.discovered} pages read; ${counts()}.${noMore}`);
-          break;
-        }
-        step = more;
-      }
+      const response = await fetch("/api/library/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(data?.error || `Library import failed (${response.status}).`);
+      if (body.action === "start") setUrl("");
+      await loadRuns();
     } catch (cause) {
-      setError(`${(cause as Error).message} Products saved so far are kept.`);
+      setError((cause as Error).message);
     } finally {
-      setImporting(false);
-      setStopping(false);
+      setSubmitting(false);
     }
   };
 
-  const continueRun = () => {
-    if (!run) return;
-    if (run.hasMore) void submitImport("process");
-    else if (run.discoveryTruncated && run.discovered < MAX_DISCOVERED_PRODUCTS) void submitImport("discover_more");
-    else if (run.failedUrlCount > 0) void submitImport("retry_failed");
+  const runStatus = (item: ImportRun) => {
+    if (item.stopping) return "Stopping after this batch…";
+    if (item.active) return item.discovered ? "Extracting. You can close this page." : "Finding product pages. You can close this page.";
+    if (item.error) return `Could not finish: ${item.error}`;
+    if (item.stopped) return "Stopped.";
+    return item.hasMore ? "Paused." : "Finished.";
+  };
+
+  const nextAction = (item: ImportRun) => {
+    if (item.hasMore) return { action: "process", label: "Continue extraction" };
+    if (item.discoveryTruncated && item.discovered < MAX_DISCOVERED_PRODUCTS) return { action: "discover_more", label: "Discover more products" };
+    return item.failedUrlCount > 0 ? { action: "retry_failed", label: "Retry failed products" } : null;
   };
 
   const toggleProduct = (id: string) => {
@@ -412,7 +364,7 @@ export function LibraryView({ returnProjectId }: { returnProjectId: string | nul
 
               <form
                 className="flex min-w-0 flex-wrap gap-2"
-                onSubmit={(event) => { event.preventDefault(); void submitImport("start"); }}
+                onSubmit={(event) => { event.preventDefault(); void submitImport({ action: "start", url }); }}
               >
                 <input
                   value={url}
@@ -423,8 +375,8 @@ export function LibraryView({ returnProjectId }: { returnProjectId: string | nul
                   type="text"
                   required
                 />
-                <button disabled={importing} className="rounded-lg bg-accent px-5 py-2 text-xs font-semibold text-accent-foreground transition-colors hover:bg-accent-hover disabled:opacity-50">
-                  {importing ? "Extracting…" : "Add to Library"}
+                <button disabled={submitting} className="rounded-lg bg-accent px-5 py-2 text-xs font-semibold text-accent-foreground transition-colors hover:bg-accent-hover disabled:opacity-50">
+                  {submitting ? "Starting…" : "Add to Library"}
                 </button>
               </form>
             </div>
@@ -488,37 +440,42 @@ export function LibraryView({ returnProjectId }: { returnProjectId: string | nul
             </div>
           </section>
 
-          {run && (importing || run.hasMore || run.discoveryTruncated || run.failedUrlCount > 0) && (
-            <div className="mx-6 mb-5 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 sm:mx-8 xl:mx-10">
-              <p className="mr-auto text-sm text-muted">
-                {run.brandName}: {run.discovered} discovered, {run.processed} processed, {run.added} added, {run.duplicates} duplicates, {run.failed} failed.
-              </p>
-              {importing && (
-                <button
-                  type="button"
-                  onClick={() => { stopRef.current = true; setStopping(true); }}
-                  disabled={stopping}
-                  className="rounded-lg border border-border px-4 py-2 text-xs text-foreground disabled:opacity-50"
-                >
-                  {stopping ? "Stopping after this batch…" : "Stop"}
-                </button>
-              )}
-              {!importing && (run.hasMore || (run.discoveryTruncated && run.discovered < MAX_DISCOVERED_PRODUCTS) || run.failedUrlCount > 0) && (
-                <button onClick={continueRun} disabled={importing} className="rounded-lg border border-accent px-4 py-2 text-xs text-accent hover:bg-accent/10 disabled:opacity-50">
-                  {importing ? "Working…" : run.hasMore ? "Continue extraction" : run.discoveryTruncated && run.discovered < MAX_DISCOVERED_PRODUCTS ? "Discover more products" : "Retry failed products"}
-                </button>
-              )}
-            </div>
-          )}
+          {runs.map((item) => {
+            const next = nextAction(item);
+            return (
+              <div key={item.id} className="mx-6 mb-5 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 sm:mx-8 xl:mx-10">
+                <div className="mr-auto min-w-0" role="status">
+                  <p className="text-sm font-medium text-foreground">{item.brandName ?? item.sourceUrl}: {runStatus(item)}</p>
+                  {item.discovered > 0 && (
+                    <p className="mt-0.5 text-xs text-muted">
+                      {item.processed} of {item.discovered} pages read · {item.added} added · {item.duplicates} duplicates · {item.failed} failed
+                    </p>
+                  )}
+                </div>
+                {item.active ? (
+                  <button
+                    type="button"
+                    onClick={() => void submitImport({ action: "stop", runId: item.id })}
+                    disabled={submitting || item.stopping}
+                    className="rounded-lg border border-border px-4 py-2 text-xs text-foreground disabled:opacity-50"
+                  >
+                    Stop
+                  </button>
+                ) : next && (
+                  <button
+                    type="button"
+                    onClick={() => void submitImport({ action: next.action, runId: item.id })}
+                    disabled={submitting}
+                    className="rounded-lg border border-accent px-4 py-2 text-xs text-accent hover:bg-accent/10 disabled:opacity-50"
+                  >
+                    {next.label}
+                  </button>
+                )}
+              </div>
+            );
+          })}
           {error && <p className="mx-6 mb-4 text-sm text-danger sm:mx-8 xl:mx-10" role="alert">{error}</p>}
           {message && <p className="mx-6 mb-4 text-sm text-muted sm:mx-8 xl:mx-10" role="status">{message}</p>}
-          {!importing && run?.discoveryTruncated && !run.hasMore && (
-            <p className="mx-6 mb-4 text-xs text-muted sm:mx-8 xl:mx-10">
-              {run.discovered >= MAX_DISCOVERED_PRODUCTS
-                ? "The 5,000-product safety limit is reached. Start another import from a specific category to continue safely."
-                : "The site has more catalogue pages to scan; continue discovery to extend this import."}
-            </p>
-          )}
         </div>
       </header>
 

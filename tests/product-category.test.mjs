@@ -13,6 +13,7 @@ import {
   parseProductCategoryHints,
   refineCategoryHint,
   resolveProductCategoryHint,
+  savedCategory,
 } from "../lib/productCategory.ts";
 import { canonicalProductCategoryLabel } from "../lib/categoryLabel.ts";
 
@@ -448,4 +449,12 @@ test("classifies the product being described, not a comparative chair type", () 
     ]),
     "other",
   );
+});
+
+test("one category list is saved, whatever the site calls it", () => {
+  assert.equal(savedCategory({ slug: "accessori", name: "Accessori" }, "Vaso").name, "Accessories");
+  assert.equal(savedCategory({ slug: "dining-chairs", name: "dining-chairs" }, "Eva").name, "Dining Chairs");
+  assert.equal(savedCategory({ slug: "atelier-pa", name: "Atelier Pa" }, "Thing 12").name, "Other");
+  assert.equal(savedCategory({ slug: "coffee-tables", name: "Coffee Tables" }, "Glow Coffee Table Floor Lamp").name, "Lighting");
+  assert.equal(savedCategory(null, "Thing 12"), null);
 });
