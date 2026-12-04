@@ -1,4 +1,11 @@
-const URL_RE = /https?:\/\/[^\s<>"']+/gi;
+const DOMAIN = "(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}";
+// A full URL, or a link typed without "https://": "site.com/page" or "www.site.com".
+const URL_RE = new RegExp(
+  `https?://[^\\s<>"']+|(?<![\\w@./:-])(?:${DOMAIN}/[^\\s<>"']*|www\\.${DOMAIN})`,
+  "gi",
+);
+/** A message that is nothing but a domain, such as "pianca.com". */
+const ONLY_DOMAIN = new RegExp(`^\\s*${DOMAIN}\\s*$`, "i");
 
 /** Trailing punctuation a human sentence tends to leave stuck to a pasted URL. */
 function trimTrailingPunctuation(raw: string): string {
@@ -18,11 +25,12 @@ function trimTrailingPunctuation(raw: string): string {
  * punctuation a sentence would leave stuck to a pasted link.
  */
 export function extractAllUrls(text: string): string[] {
-  const matches = text.match(URL_RE) ?? [];
+  const matches = ONLY_DOMAIN.test(text) ? [text.trim()] : (text.match(URL_RE) ?? []);
   const seen = new Set<string>();
   const result: string[] = [];
   for (const raw of matches) {
-    const url = trimTrailingPunctuation(raw);
+    const trimmed = trimTrailingPunctuation(raw);
+    const url = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
     try {
       new URL(url); // validates it actually parses
     } catch {

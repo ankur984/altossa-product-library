@@ -24,11 +24,12 @@ import { missingProjectIdResponse } from "@/lib/http";
 import { extractAllUrls } from "@/lib/bulk/urlExtract";
 import { processBulkUrls } from "@/lib/bulk/pipeline";
 import { reconcileBulkSummary } from "@/lib/bulk/reconcile";
-import { describeResult, getFailedUrls, summarizeBulk, uiStatus } from "@/lib/bulk/report";
+import { describeResult, getFailedUrls, importReport, uiStatus } from "@/lib/bulk/report";
+import { isImportable, triageLink } from "@/lib/linkTriage";
 import { proposeProduct } from "@/lib/proposals";
 import { classifyUrl } from "@/lib/linkRouter";
 import { saveInspirationUrl } from "@/lib/inspiration";
-import type { Inspiration, Product, ProductProposal } from "@/lib/types";
+import type { Inspiration, LinkChoice, Product, ProductProposal } from "@/lib/types";
 
 const SYSTEM_PROMPT = `You are the Altossa Product Library assistant, an interior-design research assistant with direct access to a product catalogue and an Inspiration library.
 
@@ -43,6 +44,8 @@ Behavior:
 - After research/ingestion, briefly name what you did (e.g. which products/inspiration you added vs. which you only found) - never just say "Done."
 - When the user refers to earlier products ("the second one", "more like that"), use the "Previously shown products" list below to resolve the reference - don't ask them to repeat themselves.
 - Use remember_preference when the client states a durable preference (favorite brand, style, budget). Use recall_memory when the client references something from an earlier session that isn't already in your context below - don't ask them to repeat information you can look up.
+- Links that are not a single product (brand sites, listings, maker directories, galleries, articles) are not saved automatically: a card asks the user where to put them. Say that briefly.
+- Never say anything is queued, processing or being imported in the background: all work finishes before you reply. If a tool added nothing, say so and why.
 - Never invent product data - only state what tools returned.`;
 
 function requestsBrandCatalogue(message: string): boolean {
@@ -93,7 +96,11 @@ export async function POST(req: NextRequest) {
 
   const demo = process.env.DEMO_MODE === "true";
   if (brandCatalogueIntent && bulkUrls.length >= 1 && !demo) {
-    return handleBulkUrls({ projectId, conversation, bulkUrls, encoder });
+    // A directory, gallery or article is not a catalogue, even when asked to import it.
+    const single = bulkUrls.length === 1 ? await triageLink(projectId, bulkUrls[0]).catch(() => null) : null;
+    if (!(single?.kind === "choice" && !isImportable(single.pageType))) {
+      return handleBulkUrls({ projectId, conversation, bulkUrls, encoder });
+    }
   }
   // Pasted links are handled by fixed rules, so they still work if the chat model is down,
   // and no product reaches the catalogue without approval.
@@ -152,6 +159,7 @@ export async function POST(req: NextRequest) {
     shownProducts: [],
     shownInspirations: [],
     proposals: [],
+    linkChoices: [],
     conversationId: conversation.id as string,
   };
 
@@ -174,7 +182,8 @@ export async function POST(req: NextRequest) {
         send("delta", { text: fullText });
       }
 
-      fullText = fullText.trim();
+      // After an import, report exactly what was written rather than the model's wording.
+      fullText = ctx.importReport ?? fullText.trim();
       if (!fullText) {
         fullText = ctx.shownProducts.length || ctx.shownInspirations.length
           ? `Found: ${[...ctx.shownProducts.map((p) => p.name), ...ctx.shownInspirations.map((i) => i.title ?? "inspiration")].join(", ")}.`
@@ -196,6 +205,7 @@ export async function POST(req: NextRequest) {
         products: ctx.shownProducts.slice(0, 8),
         inspirations: ctx.shownInspirations.slice(0, 8),
         proposals: ctx.proposals,
+        linkChoices: ctx.linkChoices,
       });
       controller.close();
     },
@@ -231,13 +241,20 @@ async function handleLinkReview({
       send("meta", { conversationId: conversation.id });
 
       const proposals: ProductProposal[] = [];
+      const linkChoices: LinkChoice[] = [];
       const inspirations: Inspiration[] = [];
       const notes: string[] = [];
       for (const url of urls.slice(0, MAX_REVIEW_LINKS)) {
         try {
           const type = classifyUrl(url);
           if (type === "product") {
-            const result = await proposeProduct(projectId, url);
+            const triage = await triageLink(projectId, url).catch(() => null);
+            if (triage?.kind === "choice") {
+              linkChoices.push(triage.choice);
+              notes.push(`${triage.choice.url} is ${triage.choice.pageLabel}, not a single product. Choose where it should go below. Nothing is saved yet.`);
+              continue;
+            }
+            const result = await proposeProduct(projectId, triage?.url ?? url);
             if (result.ok) proposals.push(result.proposal);
             else notes.push(result.message);
           } else {
@@ -259,7 +276,7 @@ async function handleLinkReview({
       const reply = notes.join("\n");
       send("delta", { text: reply });
       await saveMessage(conversation.id as string, "assistant", reply, [], inspirations.map((i) => i.id));
-      send("done", { conversationId: conversation.id, reply, products: [], inspirations, proposals });
+      send("done", { conversationId: conversation.id, reply, products: [], inspirations, proposals, linkChoices });
       controller.close();
     },
   });
@@ -329,7 +346,7 @@ async function handleBulkUrls({
         }
       }
 
-      const summaryText = summarizeBulk(bulkSummary);
+      const summaryText = importReport(bulkSummary);
       const failedUrls = getFailedUrls(bulkSummary);
       send("delta", { text: summaryText });
 

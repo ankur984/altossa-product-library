@@ -11,7 +11,7 @@ import {
   streamChatMessage,
   updateConversation,
 } from "@/lib/client/api";
-import type { Conversation, Inspiration, Product, ProductProposal } from "@/lib/types";
+import type { Conversation, Inspiration, Product, ProductProposal, LinkChoice } from "@/lib/types";
 
 export interface BulkProgressLineVM {
   text: string;
@@ -25,6 +25,7 @@ export interface ChatMessageVM {
   products?: Product[];
   inspirations?: Inspiration[];
   proposals?: ProductProposal[];
+  linkChoices?: LinkChoice[];
   pending?: boolean;
   bulk?: {
     total: number;
@@ -250,6 +251,7 @@ export function ChatProvider({ projectId, children }: { projectId: string; child
                         products: data.products,
                         inspirations: data.inspirations,
                         proposals: data.proposals,
+                        linkChoices: data.linkChoices,
                         bulk: m.bulk ? { ...m.bulk, inProgress: false, failedUrls: data.failedUrls ?? [] } : undefined,
                       }
                     : m

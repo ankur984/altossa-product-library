@@ -8,13 +8,19 @@ import { classifyUrl } from "@/lib/linkRouter";
 import { tavilySearch } from "@/lib/tavily";
 import { searchMemory } from "@/lib/chat/memory";
 import { processBulkUrls } from "@/lib/bulk/pipeline";
-import type { Inspiration, Product, ProductProposal } from "@/lib/types";
+import { reconcileBulkSummary } from "@/lib/bulk/reconcile";
+import { importReport } from "@/lib/bulk/report";
+import { isImportable, triageLink } from "@/lib/linkTriage";
+import type { Inspiration, LinkChoice, Product, ProductProposal } from "@/lib/types";
 
 export interface ToolCtx {
   projectId: string;
   shownProducts: Product[];
   shownInspirations: Inspiration[];
   proposals: ProductProposal[];
+  linkChoices: LinkChoice[];
+  /** Set by an import; replaces the model's own account of what happened. */
+  importReport?: string;
   conversationId: string;
 }
 
@@ -87,7 +93,7 @@ export function buildChatTools(ctx: ToolCtx) {
 
     save_link: tool({
       description:
-        "Handles ANY URL the client pastes - a product page, a Pinterest pin/board, an Instagram post/reel, or a brand site. Automatically detects the link type and routes it correctly: product pages are read and shown to the user for approval (NOT saved yet), Pinterest/Instagram links go to its Inspiration library. Use this for every URL - don't try to guess the platform yourself.",
+        "Handles ANY URL the client pastes - a product page, a Pinterest pin/board, an Instagram post/reel, or a brand site. Automatically detects the link type and routes it correctly: product pages are read and shown to the user for approval (NOT saved yet); other pages (brand sites, listings, maker directories, galleries, articles) show a card asking where to save them; Pinterest/Instagram links go to its Inspiration library. Use this for every URL - don't try to guess the platform yourself.",
       inputSchema: z.object({ url: z.string().describe("The URL the client shared") }),
       execute: async ({ url }) => {
         const linkType = classifyUrl(url);
@@ -103,7 +109,17 @@ export function buildChatTools(ctx: ToolCtx) {
           };
         }
 
-        const result = await proposeProduct(ctx.projectId, url);
+        const triage = await triageLink(ctx.projectId, url).catch(() => null);
+        if (triage?.kind === "choice") {
+          ctx.linkChoices.push(triage.choice);
+          return {
+            linkType: triage.pageType,
+            status: "awaiting_choice",
+            message: `NOT saved. This is ${triage.choice.pageLabel}. A card asks the user where to save it.`,
+          };
+        }
+
+        const result = await proposeProduct(ctx.projectId, triage?.url ?? url);
         if (!result.ok) return { linkType: "product", status: "failed", message: result.message };
         ctx.proposals.push(result.proposal);
         const { name, brandName, flags } = result.proposal;
@@ -201,7 +217,17 @@ export function buildChatTools(ctx: ToolCtx) {
           .describe("The brand's display name, e.g. Pianca"),
       }),
       execute: async ({ brandUrl, brandName }) => {
-        const summary = await processBulkUrls(ctx.projectId, [brandUrl]);
+        const triage = await triageLink(ctx.projectId, brandUrl).catch(() => null);
+        if (triage?.kind === "choice" && !isImportable(triage.pageType)) {
+          ctx.linkChoices.push(triage.choice);
+          return {
+            status: "not_imported",
+            added: 0,
+            message: `Nothing imported. This is ${triage.choice.pageLabel}, not one brand's catalogue. A card asks the user where to save it.`,
+          };
+        }
+        const summary = await reconcileBulkSummary(ctx.projectId, await processBulkUrls(ctx.projectId, [brandUrl]));
+        ctx.importReport = importReport(summary);
         const result = summary.results[0];
         return {
           brand: brandName,

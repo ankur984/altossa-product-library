@@ -1,4 +1,4 @@
-import type { Brand, Category, ChatMessage, Conversation, Inspiration, Product, Project, ProductProposal } from "@/lib/types";
+import type { Brand, Category, ChatMessage, Conversation, Inspiration, Product, Project, ProductProposal, LinkChoice } from "@/lib/types";
 
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
@@ -150,6 +150,7 @@ export interface ChatStreamDone {
   products: Product[];
   inspirations: Inspiration[];
   proposals?: ProductProposal[];
+  linkChoices?: LinkChoice[];
   failedUrls?: string[];
 }
 

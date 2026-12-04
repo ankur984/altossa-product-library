@@ -44,7 +44,7 @@ export function describeResult(r: BulkUrlResult, indent = ""): string {
     case "manufacturer_saved":
       return `${indent}✓ ${DIRECTORY_KIND_LABEL[r.kind] ?? "Manufacturer"} saved to Manufacturers - "${r.inspiration?.title ?? host}"`;
     case "manufacturer_duplicate":
-      return `${indent}• Already saved to Manufacturers (${host})`;
+      return `${indent}• Already saved to ${r.inspiration && r.inspiration.platform !== "manufacturer" ? "Inspiration" : "Manufacturers"} (${host})`;
     case "inspiration_saved":
       return `${indent}✓ Saved to Inspiration - "${r.inspiration?.title ?? host}"`;
     case "inspiration_duplicate":
@@ -81,4 +81,18 @@ export function summarizeBulk(summary: BulkIngestSummary): string {
 
   const body = parts.length > 0 ? parts.join(", ") : "nothing usable found";
   return `${pluralize(summary.total, "link")} processed: ${body}.`;
+}
+
+/** What an import really did, line by line. Used instead of a model-written reply. */
+export function importReport(summary: BulkIngestSummary): string {
+  const lines = [summarizeBulk(summary), ...summary.results.map((r) => describeResult(r))];
+  if (summary.counts.productsAdded + summary.counts.discoveredProductsAdded === 0) {
+    lines.push(
+      summary.counts.duplicates > 0
+        ? "No new products were added."
+        : "No products were added. The site may not publish product pages, or may load them in a way this server cannot read. Paste individual product links instead.",
+    );
+    lines.push("Nothing is queued or running in the background.");
+  }
+  return lines.join("\n");
 }

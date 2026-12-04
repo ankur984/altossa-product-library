@@ -3,6 +3,7 @@ import * as cheerio from "cheerio";
 import type { Cheerio, CheerioAPI } from "cheerio";
 import type { AnyNode } from "domhandler";
 import { tokensFrom } from "@/lib/textTokens";
+import { alternateHost, lostItsPath } from "@/lib/linkKinds";
 
 export const BROWSER_HEADERS = {
   "User-Agent":
@@ -273,7 +274,13 @@ const SOFT_404_TITLE_RE =
   /\b(404|page\s+not\s+found|pagina\s+non\s+trovata|page\s+introuvable|seite\s+nicht\s+gefunden|p[aá]gina\s+no\s+encontrada|page\s+does\s+not\s+exist)\b/i;
 
 export async function fetchPageSignals(url: string, signal?: AbortSignal): Promise<PageSignals> {
-  const res = await guardedFetch(url, { headers: BROWSER_HEADERS, signal });
+  let res = await guardedFetch(url, { headers: BROWSER_HEADERS, signal });
+  // Some sites redirect "example.com/page" to their home page but serve "www.example.com/page".
+  const other = res.ok && lostItsPath(url, res.url || url) ? alternateHost(url) : null;
+  if (other) {
+    const retry = await guardedFetch(other, { headers: BROWSER_HEADERS, signal }).catch(() => null);
+    if (retry?.ok && !lostItsPath(other, retry.url || other)) res = retry;
+  }
   const finalUrl = res.url || url;
   if (!res.ok) {
     throw new Error(`Fetch failed with status ${res.status}`);

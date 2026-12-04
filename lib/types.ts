@@ -99,6 +99,17 @@ export interface ProductProposal {
   flags: string[];
 }
 
+export interface LinkChoice {
+  token: string;
+  url: string;
+  name: string;
+  summary: string | null;
+  pageLabel: string;
+  imageUrl: string | null;
+  note: string | null;
+  options: { id: "catalogue" | "brands" | "manufacturers" | "inspiration"; label: string; recommended: boolean }[];
+}
+
 export interface Inspiration {
   id: string;
   project_id: string;

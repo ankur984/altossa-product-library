@@ -46,6 +46,7 @@ export interface InspirationFieldOverrides {
   title?: string | null;
   description?: string | null;
   caption?: string | null;
+  platform?: Inspiration["platform"];
 }
 
 export async function saveInspirationUrl(
@@ -57,7 +58,7 @@ export async function saveInspirationUrl(
   overrides?: InspirationFieldOverrides
 ): Promise<SaveInspirationResult> {
   const supabase = getSupabaseAdmin();
-  const platform = toInspirationPlatform(platformHint ?? classifyUrl(url));
+  const platform = overrides?.platform ?? toInspirationPlatform(platformHint ?? classifyUrl(url));
 
   const meta = await extractInspirationMeta(url, preloadedSignals);
   if (overrides?.title) meta.title = overrides.title;

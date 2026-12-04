@@ -5,6 +5,7 @@ import { BulkProgressCard } from "@/components/chat/BulkProgressCard";
 import { ChatProductCard } from "@/components/chat/ChatProductCard";
 import { InspirationChatCard } from "@/components/chat/InspirationChatCard";
 import { ProposalCard } from "@/components/chat/ProposalCard";
+import { LinkChoiceCard } from "@/components/chat/LinkChoiceCard";
 import { LinkifiedText } from "@/components/chat/LinkifiedText";
 import type { Product } from "@/lib/types";
 
@@ -51,6 +52,9 @@ export function MessageBubble({
         )}
         {message.proposals?.map((proposal) => (
           <ProposalCard key={proposal.token} proposal={proposal} />
+        ))}
+        {message.linkChoices?.map((choice) => (
+          <LinkChoiceCard key={choice.token} choice={choice} />
         ))}
         {Boolean(message.products?.length || message.inspirations?.length) && (
           <div className="flex min-w-0 flex-col gap-2">
