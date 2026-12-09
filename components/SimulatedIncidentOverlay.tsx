@@ -1,4 +1,11 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+
 export function SimulatedIncidentOverlay() {
+  const pathname = usePathname();
+  if (pathname === "/login") return null;
+
   return (
     <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-[#020504]/75 p-4 backdrop-blur-md">
       <section
