@@ -1,41 +1,4 @@
-"use client";
-
-import { useEffect, useState, useSyncExternalStore } from "react";
-
-function subscribeToLocation(callback: () => void) {
-  window.addEventListener("popstate", callback);
-  return () => window.removeEventListener("popstate", callback);
-}
-
-function getRenderLockStatus() {
-  return new URLSearchParams(window.location.search).get("render-lock") === "1";
-}
-
-function getServerRenderLockStatus() {
-  return false;
-}
-
 export function SimulatedIncidentOverlay() {
-  const [dismissed, setDismissed] = useState(false);
-  const enabled = useSyncExternalStore(
-    subscribeToLocation,
-    getRenderLockStatus,
-    getServerRenderLockStatus,
-  );
-  const visible = enabled && !dismissed;
-
-  useEffect(() => {
-    if (!visible) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setDismissed(true);
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [visible]);
-
-  if (!visible) return null;
-
   return (
     <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-[#020504]/75 p-4 backdrop-blur-md">
       <section
@@ -49,14 +12,6 @@ export function SimulatedIncidentOverlay() {
             <span className="h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_12px_rgba(239,68,68,0.8)]" />
             ALTOSSA // RUNTIME SUPERVISOR
           </div>
-          <button
-            aria-label="Close diagnostic overlay"
-            className="rounded px-2 py-1 text-lg leading-none text-emerald-500 hover:bg-emerald-950 hover:text-emerald-200"
-            onClick={() => setDismissed(true)}
-            type="button"
-          >
-            ×
-          </button>
         </header>
 
         <div className="space-y-6 p-6 sm:p-8">
@@ -85,13 +40,7 @@ export function SimulatedIncidentOverlay() {
             <p className="text-[11px] tracking-wide text-emerald-100/45">
               TRACE: 7F-2A-LOCK • SESSION: UNRESPONSIVE
             </p>
-            <button
-              className="rounded-md border border-emerald-500/50 bg-emerald-950/60 px-4 py-2 text-xs font-semibold tracking-wider text-emerald-200 transition hover:bg-emerald-900"
-              onClick={() => setDismissed(true)}
-              type="button"
-            >
-              ACKNOWLEDGE
-            </button>
+            <p className="text-xs font-semibold tracking-wider text-red-300">RECOVERY BLOCKED</p>
           </div>
         </div>
       </section>
